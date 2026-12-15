@@ -1,26 +1,193 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/* Metro Shoes – quiet-luxury design system.
+   Times New Roman throughout, ivory/espresso palette with champagne accents. */
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
+@theme {
+  --font-serif: "Times New Roman", Times, "Liberation Serif", serif;
+  --font-sans: "Times New Roman", Times, "Liberation Serif", serif;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  --color-ivory: #faf7f2;
+  --color-porcelain: #f3eee6;
+  --color-sand: #e8dfd2;
+  --color-taupe: #b8a99a;
+  --color-champagne: #b89b6a;
+  --color-gold: #8c6d3f;
+  --color-espresso: #2b1e17;
+  --color-cocoa: #5a4636;
+  --color-noir: #0f0d0b;
+  --color-rose: #9b4a3c;
+  --color-sage: #56664c;
+
+  --ease-lux: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  --animate-fade-up: fade-up 0.8s var(--ease-lux) both;
+  --animate-fade-in: fade-in 0.5s var(--ease-lux) both;
+  --animate-slide-in: slide-in 0.45s var(--ease-lux) both;
+  --animate-bump: bump 0.5s var(--ease-lux);
+
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(18px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes slide-in {
+    from { transform: translateX(100%); }
+    to { transform: none; }
+  }
+  @keyframes bump {
+    0% { transform: scale(1); }
+    40% { transform: scale(1.35); }
+    100% { transform: scale(1); }
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    background: var(--color-ivory);
+    color: var(--color-espresso);
+    font-family: var(--font-serif);
+    font-weight: 400;
+    letter-spacing: 0.01em;
+  }
+  ::selection { background: var(--color-sand); color: var(--color-noir); }
+  h1, h2, h3, h4 { font-weight: 400; letter-spacing: 0.02em; }
+  a { color: inherit; text-decoration: none; }
+  input, select, textarea, button { font: inherit; }
+  :focus-visible { outline: 1px solid var(--color-champagne); outline-offset: 3px; }
+}
+
+@layer components {
+  .eyebrow {
+    font-size: 0.7rem;
+    letter-spacing: 0.32em;
+    text-transform: uppercase;
+    color: var(--color-gold);
+  }
+  .display {
+    font-size: clamp(2.2rem, 5vw, 4.2rem);
+    line-height: 1.05;
+    font-weight: 400;
+    letter-spacing: 0.01em;
+  }
+  .title { font-size: clamp(1.6rem, 3vw, 2.4rem); line-height: 1.15; }
+  .rule { height: 1px; background: var(--color-sand); border: 0; }
+  .hairline { border-color: var(--color-sand); }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.6rem;
+    padding: 0.95rem 2.1rem;
+    font-size: 0.72rem; letter-spacing: 0.26em; text-transform: uppercase;
+    border: 1px solid var(--color-espresso);
+    background: var(--color-espresso); color: var(--color-ivory);
+    transition: background 0.35s var(--ease-lux), color 0.35s var(--ease-lux), border-color 0.35s var(--ease-lux);
+    cursor: pointer;
+  }
+  .btn:hover { background: var(--color-noir); border-color: var(--color-noir); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-ghost { background: transparent; color: var(--color-espresso); }
+  .btn-ghost:hover { background: var(--color-espresso); color: var(--color-ivory); }
+  .btn-light { background: transparent; color: var(--color-ivory); border-color: var(--color-ivory); }
+  .btn-light:hover { background: var(--color-ivory); color: var(--color-noir); border-color: var(--color-ivory); }
+  .btn-gold { background: var(--color-champagne); border-color: var(--color-champagne); color: var(--color-noir); }
+  .btn-gold:hover { background: var(--color-gold); border-color: var(--color-gold); color: var(--color-ivory); }
+
+  .link-u {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-size: 0% 1px; background-repeat: no-repeat; background-position: 0 100%;
+    transition: background-size 0.4s var(--ease-lux);
+    padding-bottom: 2px;
+  }
+  .link-u:hover, .link-u[aria-current="page"] { background-size: 100% 1px; }
+
+  .field {
+    width: 100%;
+    background: transparent;
+    border: 0; border-bottom: 1px solid var(--color-taupe);
+    padding: 0.7rem 0.1rem;
+    color: var(--color-espresso);
+    transition: border-color 0.3s;
+    border-radius: 0;
+  }
+  .field:focus { outline: none; border-color: var(--color-espresso); }
+  select.field { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--color-cocoa) 50%), linear-gradient(135deg, var(--color-cocoa) 50%, transparent 50%); background-position: calc(100% - 12px) 55%, calc(100% - 7px) 55%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 1.6rem; }
+  .label { font-size: 0.68rem; letter-spacing: 0.24em; text-transform: uppercase; color: var(--color-cocoa); }
+  .err { color: var(--color-rose); font-size: 0.85rem; }
+  .note { font-size: 0.85rem; color: var(--color-cocoa); }
+
+  .notice {
+    border-left: 2px solid var(--color-champagne);
+    background: var(--color-porcelain);
+    padding: 0.85rem 1.1rem; font-size: 0.92rem;
+  }
+  .notice-error { border-left-color: var(--color-rose); }
+  .notice-ok { border-left-color: var(--color-sage); }
+
+  .img-zoom { overflow: hidden; }
+  .img-zoom img { transition: transform 1.2s var(--ease-lux), opacity 0.6s var(--ease-lux); }
+  .group:hover .img-zoom img, .img-zoom:hover img { transform: scale(1.045); }
+
+  .reveal { opacity: 0; transform: translateY(22px); transition: opacity 0.9s var(--ease-lux), transform 0.9s var(--ease-lux); }
+  .reveal.is-in { opacity: 1; transform: none; }
+
+  .chip {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 2.9rem; height: 2.6rem; padding: 0 0.7rem;
+    border: 1px solid var(--color-sand); font-size: 0.9rem;
+    transition: border-color 0.25s, background 0.25s, color 0.25s;
+    cursor: pointer; background: transparent;
+  }
+  .chip:hover { border-color: var(--color-espresso); }
+  .chip[aria-pressed="true"], .chip.is-on { border-color: var(--color-espresso); background: var(--color-espresso); color: var(--color-ivory); }
+  .chip:disabled, .chip.is-off { color: var(--color-taupe); cursor: not-allowed; background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(184,169,154,.25) 6px 7px); border-color: var(--color-sand); }
+
+  .tag { font-size: 0.62rem; letter-spacing: 0.24em; text-transform: uppercase; padding: 0.3rem 0.6rem; background: var(--color-ivory); color: var(--color-espresso); }
+  .container-lux { width: 100%; max-width: 1440px; margin: 0 auto; padding-left: clamp(1.1rem, 4vw, 3.5rem); padding-right: clamp(1.1rem, 4vw, 3.5rem); }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { scrollbar-width: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  .reveal { opacity: 1; transform: none; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff; }
+}
+
+/* ---------------------------------------------------------------------------
+   Back office (/admin) – a denser, utilitarian design distinct from the store
+   --------------------------------------------------------------------------- */
+@layer components {
+  .adm { background: #f4f2ee; color: #1d1712; font-size: 0.93rem; letter-spacing: 0; }
+  .adm-card { background: #fff; border: 1px solid #e6e0d6; padding: 1.25rem; }
+  .adm-h { font-size: 0.68rem; letter-spacing: 0.18em; text-transform: uppercase; color: #7a6a58; margin-bottom: 0.75rem; }
+  .adm-table { width: 100%; border-collapse: collapse; }
+  .adm-table th { text-align: left; font-weight: 400; font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase; color: #7a6a58; padding: 0.55rem 0.6rem; border-bottom: 1px solid #e6e0d6; background: #faf8f4; white-space: nowrap; }
+  .adm-table td { padding: 0.55rem 0.6rem; border-bottom: 1px solid #efeae2; vertical-align: top; }
+  .adm-table tr:hover td { background: #fbfaf7; }
+  .adm-input { width: 100%; border: 1px solid #d9d1c4; background: #fff; padding: 0.42rem 0.55rem; border-radius: 2px; }
+  .adm-input:focus { outline: none; border-color: #2b1e17; }
+  .adm-btn { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.42rem 0.9rem; background: #2b1e17; color: #faf7f2; font-size: 0.78rem; letter-spacing: 0.06em; border-radius: 2px; cursor: pointer; border: 1px solid #2b1e17; white-space: nowrap; }
+  .adm-btn:hover { background: #0f0d0b; }
+  .adm-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .adm-btn-ghost { background: #fff; color: #2b1e17; }
+  .adm-btn-ghost:hover { background: #f3eee6; }
+  .adm-btn-danger { background: #9b4a3c; border-color: #9b4a3c; }
+  .adm-btn-gold { background: #b89b6a; border-color: #b89b6a; color: #0f0d0b; }
+  .badge { display: inline-block; padding: 0.12rem 0.5rem; font-size: 0.7rem; border-radius: 999px; background: #efeae2; color: #5a4636; white-space: nowrap; }
+  .badge-gold { background: #f3e8d2; color: #8c6d3f; }
+  .badge-green { background: #e4ecdf; color: #3e5234; }
+  .badge-red { background: #f4e1dc; color: #8b3b2e; }
+  .badge-blue { background: #e1e7ef; color: #34495e; }
+  .badge-dark { background: #2b1e17; color: #faf7f2; }
 }

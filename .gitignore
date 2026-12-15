@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Metro Shoes runtime data (SQLite database, diagnostic log files, simulated outbox)
+/storage/
+/brief/
