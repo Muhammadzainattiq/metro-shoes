@@ -58,33 +58,8 @@ async function main() {
   });
 
   // ---------------------------------------------------------------- products
-  type Colour = [name: string, hex: string, code: string];
-  interface P {
-    code: string;
-    name: string;
-    sub: string; // category/sub
-    price: number; // rupees
-    sale?: number;
-    images: string[];
-    colours: Colour[];
-    family: string;
-    desc: string;
-    details: string[];
-    halfSizes?: boolean;
-    materials?: string[];
-    isNew?: boolean;
-    featured?: boolean;
-    collection?: string;
-    pierced?: boolean;
-    daysAgo: number;
-  }
-  const BLACK: Colour = ["Black", "#1b1714", "BLK"];
-  const IVORY: Colour = ["Ivory", "#efe6d6", "IVR"];
-  const NUDE: Colour = ["Nude", "#d8b79c", "NUD"];
-  const TAN: Colour = ["Cognac", "#9a5b33", "COG"];
-  const GOLD: Colour = ["Gold", "#c3a165", "GLD"];
-  const SILVER: Colour = ["Silver", "#c9c9c9", "SLV"];
-  const WHITE: Colour = ["White", "#f7f5f1", "WHT"];
+  const { BLACK, IVORY, NUDE, TAN, GOLD, SILVER, WHITE, EXTRA_PRODUCTS, insertProducts, seededRandom } = await import("./catalogue");
+  type P = import("./catalogue").CatalogueProduct;
 
   const P: P[] = [
     // Heels
@@ -156,55 +131,18 @@ async function main() {
     { code: "MS-CR-818", name: "Horsehair Polishing Brush", sub: "accessories/shoe-care", price: 1500, images: ["care-brush"], colours: [["Natural", "#b89b6a", "NAT"]], family: "neutral", daysAgo: 99, desc: "A hand-finished horsehair brush for a mirror shine.", details: ["Horsehair", "Beech wood handle"] },
   ];
 
-  const insertProduct = db().prepare(
-    `INSERT INTO products (code, slug, name, category_id, subcategory_id, description, details, colour_family, price_pkr_minor, sale_price_pkr_minor,
-                           status, size_type, is_new_arrival, is_featured, collection, is_pierced_jewellery, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  const insertImage = db().prepare("INSERT INTO product_images (product_id, url, alt, sort_order) VALUES (?, ?, ?, ?)");
-  const insertVariant = db().prepare("INSERT INTO product_variants (product_id, sku, colour, colour_hex, size_label, uk_size, material) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const seedActor = { type: "SYSTEM" as const, id: null, label: "Initial stock count (seed)" };
   const variantBySku: Record<string, number> = {};
-  const slugify = (s: string) => s.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+  let originalSkus: string[] = [];
 
   tx(() => {
-    for (const p of P) {
-      const [top] = p.sub.split("/");
-      const created = new Date(Date.now() - p.daysAgo * 86_400_000).toISOString();
-      const sizeType = top === "shoes" ? "SHOE" : p.sub === "accessories/belts" ? "BELT" : "NONE";
-      const id = Number(
-        insertProduct.run(p.code, slugify(p.name), p.name, catIds[top], catIds[p.sub], p.desc, p.details.join("\n"), p.family, p.price * 100, p.sale ? p.sale * 100 : null,
-          sizeType, p.isNew ? 1 : 0, p.featured ? 1 : 0, p.collection ?? null, p.pierced ? 1 : 0, created, created).lastInsertRowid,
-      );
-      p.images.forEach((img, i) => insertImage.run(id, `/images/catalogue/${img}.jpg`, `${p.name} – ${p.colours[0][0]}`, i));
-      for (const [colour, hex, cc] of p.colours) {
-        const sizes: (string | null)[] =
-          sizeType === "SHOE"
-            ? (p.halfSizes ? [3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8] : [3, 4, 5, 6, 7, 8]).map(String)
-            : sizeType === "BELT"
-              ? ["S", "M", "L"]
-              : [null];
-        for (const material of p.materials ?? [null]) {
-          for (const size of sizes) {
-            const uk = sizeType === "SHOE" ? Number(size) : null;
-            const sizeLabel = sizeType === "SHOE" ? `UK ${size}` : size;
-            const matCode = material ? `-${material.replace(/[^A-Z]/g, "").slice(0, 3) || "MAT"}` : "";
-            const sku = `${p.code}-${cc}${matCode}${size ? `-${String(size).replace(".", "H")}` : ""}`;
-            const vid = Number(insertVariant.run(id, sku, colour, hex, sizeLabel, uk, material).lastInsertRowid);
-            variantBySku[sku] = vid;
-            // Stock profile: popular middle sizes deeper; a few sold out or low to demonstrate A12 messages.
-            let qty = Math.floor(rand() * 12) + 3;
-            if (uk && (uk <= 3.5 || uk >= 7.5)) qty = Math.floor(rand() * 5);
-            if (rand() < 0.08) qty = 0;
-            if (rand() < 0.1) qty = 1 + Math.floor(rand() * 4);
-            db().prepare("INSERT INTO inventory (variant_id, stock_on_hand, stock_reserved, updated_at) VALUES (?, 0, 0, ?)").run(vid, nowIso());
-            if (qty > 0) applyMovement({ variantId: vid, type: "INITIAL_STOCK", onHandChange: qty, reservedChange: 0, reason: "Opening stock count", actor: seedActor });
-          }
-        }
-      }
-    }
+    insertProducts(P, catIds, rand, variantBySku);
+    // Later additions get their own random stream so the original catalogue's stock and the
+    // seeded order history below stay exactly as they were.
+    originalSkus = Object.keys(variantBySku);
+    insertProducts(EXTRA_PRODUCTS, catIds, seededRandom(20261221), variantBySku);
     // Guarantee stock for the A16 worked-example products and make one product entirely sold out.
-    for (const sku of Object.keys(variantBySku)) {
+    for (const sku of originalSkus) {
       if (/^MS-(HL-103|TB-701|SC-809|BT-501|CL-703|SN-401|SD-305|WL-801|HL-101|CB-709|SD-306|BT-503|SG-807|HL-106)-/.test(sku)) {
         const vid = variantBySku[sku];
         const have = (db().prepare("SELECT stock_on_hand FROM inventory WHERE variant_id = ?").get(vid) as { stock_on_hand: number }).stock_on_hand;
@@ -274,9 +212,9 @@ async function main() {
   const handler = { type: "STAFF" as const, id: 2, label: "Bilal Ahmed (Order Handler)" };
   const wh = { type: "STAFF" as const, id: 3, label: "Usman Tariq (Warehouse / Dispatch)" };
   const card = { number: "4242 4242 4242 4242", expiry: "12/29", cvc: "123", name: "Demo Customer" };
-  const shoeSkus = Object.keys(variantBySku).filter((s) => /^MS-(HL|FL|SD|SN|BT|BR)-/.test(s));
-  const bagSkus = Object.keys(variantBySku).filter((s) => /^MS-(TB|CL|SH|CB|BP)-/.test(s));
-  const accSkus = Object.keys(variantBySku).filter((s) => /^MS-(WL|BL|SG|SC|JW|CR)-/.test(s) && !s.startsWith("MS-CR-818") && !/^MS-JW-(812|813|815)/.test(s));
+  const shoeSkus = originalSkus.filter((s) => /^MS-(HL|FL|SD|SN|BT|BR)-/.test(s));
+  const bagSkus = originalSkus.filter((s) => /^MS-(TB|CL|SH|CB|BP)-/.test(s));
+  const accSkus = originalSkus.filter((s) => /^MS-(WL|BL|SG|SC|JW|CR)-/.test(s) && !s.startsWith("MS-CR-818") && !/^MS-JW-(812|813|815)/.test(s));
 
   function shift(orderId: number, daysBack: number) {
     // move every timestamp of this order back in time so dashboards show history
@@ -443,7 +381,7 @@ async function main() {
 
   db().prepare("UPDATE staff_alerts SET is_read = 1 WHERE created_at < ?").run(new Date(Date.now() - 3600_000).toISOString());
   const s = getSettings();
-  console.log(`Seeded ${P.length} products, ${Object.keys(variantBySku).length} variants.`);
+  console.log(`Seeded ${P.length + EXTRA_PRODUCTS.length} products, ${Object.keys(variantBySku).length} variants.`);
   console.log(`Exchange rate: ${rate ? `LIVE £1 = Rs ${(rate.rate4 / 10_000).toFixed(4)}` : `DEMONSTRATION £1 = Rs ${(s.demoRate4 / 10_000).toFixed(2)}`}`);
 }
 

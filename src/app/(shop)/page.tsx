@@ -89,7 +89,7 @@ export default async function HomePage() {
         <SectionHead eyebrow="The Collections" title="Shop by Category" />
         <div className="grid gap-6 md:grid-cols-[1.3fr_1fr]">
           <Link href="/shoes" className="reveal group relative block aspect-[4/5] md:row-span-2 md:aspect-auto">
-            <div className="img-zoom absolute inset-0 bg-porcelain"><Image src="/images/catalogue/ed-sculpted-legs.jpg" alt="Women's footwear" fill sizes="(min-width:768px) 55vw, 100vw" className="object-cover" /></div>
+            <div className="img-zoom absolute inset-0 bg-porcelain"><Image src="/images/catalogue/ed-gold-slingback.jpg" alt="Gold slingback heel reflected on a dark mirror" fill sizes="(min-width:768px) 55vw, 100vw" className="object-cover" /></div>
             <div className="absolute inset-0 bg-gradient-to-t from-noir/55 to-transparent" />
             <div className="absolute bottom-8 left-8 text-ivory">
               <p className="eyebrow !text-champagne">Women&apos;s</p>
