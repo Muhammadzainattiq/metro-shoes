@@ -231,11 +231,16 @@ export function listProducts(filters: ListingFilters, toDisplay: (pkr: number) =
   if (filters.sale) products = products.filter((p) => p.salePricePkr != null);
   if (filters.newArrivals) products = products.filter((p) => p.isNew);
   if (filters.q) {
-    const terms = filters.q.toLowerCase().split(/\s+/).filter(Boolean);
-    products = products.filter((p) => {
+    // singularise simple plurals so "heels" finds "heel" and "loafers" finds "loafer"
+    const stem = (t: string) => (t.length > 3 && t.endsWith("es") && /(sh|ch|x|ss)es$/.test(t) ? t.slice(0, -2) : t.length > 3 && t.endsWith("s") && !t.endsWith("ss") ? t.slice(0, -1) : t);
+    const terms = filters.q.toLowerCase().split(/[^a-z0-9-]+/).filter((t) => t.length > 1).map(stem);
+    const scored = products.map((p) => {
       const hay = `${p.name} ${p.code} ${p.description} ${p.subcategoryName} ${p.categoryName} ${p.variants.map((v) => v.colour).join(" ")} ${p.collection ?? ""}`.toLowerCase();
-      return terms.every((t) => hay.includes(t));
+      return { p, hits: terms.filter((t) => hay.includes(t)).length };
     });
+    const all = scored.filter((s) => s.hits === terms.length);
+    // nothing matches every word: show the closest matches (most words matched first)
+    products = (all.length ? all : scored.filter((s) => s.hits > 0).sort((a, b) => b.hits - a.hits)).map((s) => s.p);
   }
 
   // facets are computed before the narrowing filters so customers can widen again
