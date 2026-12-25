@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useActionState } from "react";
-import { forgotPasswordAction, loginAction, registerAction, resetPasswordAction, resendVerificationAction } from "@/app/(shop)/actions";
+import { forgotPasswordAction, loginAction, registerAction, resetPasswordAction } from "@/app/(shop)/actions";
 import type { FormState } from "@/lib/actions";
 import { Field } from "@/components/shop/Field";
 
@@ -46,7 +46,6 @@ export function RegisterForm() {
         I would like to receive news of new arrivals and private sales.
       </label>
       <button className="btn w-full" disabled={pending}>{pending ? "Creating account…" : "Create account"}</button>
-      <p className="note text-center">We will email you a link to verify your address before your first order.</p>
       <p className="note text-center">Already registered? <Link href="/login" className="underline underline-offset-4">Sign in</Link></p>
     </form>
   );
@@ -75,17 +74,6 @@ export function ResetForm({ token }: { token: string }) {
       <Field label="New password" name="password" type="password" required autoComplete="new-password" error={f.password} hint="At least 8 characters with upper- and lower-case letters and a number." />
       <Field label="Confirm new password" name="confirmPassword" type="password" required autoComplete="new-password" error={f.confirmPassword} />
       <button className="btn w-full" disabled={pending}>{pending ? "Saving…" : "Set new password"}</button>
-    </form>
-  );
-}
-
-export function ResendVerification() {
-  const [state, action, pending] = useActionState<FormState, FormData>(async () => resendVerificationAction(), {});
-  return (
-    <form action={action} className="inline">
-      <button className="cursor-pointer underline underline-offset-4" disabled={pending}>{pending ? "Sending…" : "Resend verification email"}</button>
-      {state.message && <span className="ml-3 text-sage">{state.message}</span>}
-      {state.error && <span className="ml-3 text-rose">{state.error}</span>}
     </form>
   );
 }

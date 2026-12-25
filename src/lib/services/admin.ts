@@ -207,11 +207,11 @@ export function listCustomers(q?: string) {
   const like = `%${q ?? ""}%`;
   return db()
     .prepare(
-      `SELECT c.id, c.full_name, c.email, c.mobile, c.region, c.email_verified_at, c.failed_attempts, c.locked_until, c.is_active, c.created_at,
+      `SELECT c.id, c.full_name, c.email, c.mobile, c.region, c.failed_attempts, c.locked_until, c.is_active, c.created_at,
               (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id) AS orders
          FROM customers c WHERE c.full_name LIKE ? OR c.email LIKE ? OR c.mobile LIKE ? ORDER BY c.created_at DESC LIMIT 200`,
     )
-    .all(like, like, like) as { id: number; full_name: string; email: string; mobile: string; region: string; email_verified_at: string | null; failed_attempts: number; locked_until: string | null; is_active: number; created_at: string; orders: number }[];
+    .all(like, like, like) as { id: number; full_name: string; email: string; mobile: string; region: string; failed_attempts: number; locked_until: string | null; is_active: number; created_at: string; orders: number }[];
 }
 
 export function listStaff() {

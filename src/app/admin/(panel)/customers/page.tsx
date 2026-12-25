@@ -18,7 +18,7 @@ export default async function CustomersAdmin({ searchParams }: { searchParams: S
       <form className="mb-4 flex gap-2"><input name="q" defaultValue={sp.q} placeholder="Name, email or mobile" className="adm-input !w-72" /><button className="adm-btn">Search</button></form>
       <div className="adm-card overflow-x-auto !p-0">
         <table className="adm-table">
-          <thead><tr><th>Customer</th><th>Mobile</th><th>Region</th><th>Email verified</th><th>Loyalty</th><th>Orders</th><th>Joined</th><th>Account</th></tr></thead>
+          <thead><tr><th>Customer</th><th>Mobile</th><th>Region</th><th>Loyalty</th><th>Orders</th><th>Joined</th><th>Account</th></tr></thead>
           <tbody>
             {rows.map((c) => {
               const locked = c.locked_until && new Date(c.locked_until) > new Date();
@@ -26,7 +26,6 @@ export default async function CustomersAdmin({ searchParams }: { searchParams: S
                 <tr key={c.id}>
                   <td>{c.full_name}<span className="block text-xs text-cocoa">{c.email}</span></td>
                   <td>{c.mobile}</td><td>{c.region}</td>
-                  <td>{c.email_verified_at ? <span className="badge badge-green">verified</span> : <span className="badge badge-gold">pending</span>}</td>
                   <td>{customerLoyalty(c.id).tier.toLowerCase()}</td>
                   <td><Link href={`/admin/orders?q=${encodeURIComponent(c.email)}`} className="underline">{c.orders}</Link></td>
                   <td>{fmtDate(c.created_at, false)}</td>

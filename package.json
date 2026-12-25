@@ -3,10 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "npm run db:setup",
     "dev": "next dev",
     "build": "next build",
+    "prestart": "npm run db:setup",
     "start": "next start",
     "lint": "eslint",
+    "db:setup": "tsx scripts/seed.ts && tsx scripts/add-products.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:reset": "tsx scripts/seed.ts --reset",
     "db:add-products": "tsx scripts/add-products.ts",

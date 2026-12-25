@@ -13,7 +13,6 @@ import type { PaymentMethod } from "@/lib/pricing";
 import { QuoteSummary } from "@/components/shop/QuoteSummary";
 import { AutoForm } from "@/components/shop/AutoForm";
 import { PlaceOrderForm } from "@/components/shop/forms/PlaceOrderForm";
-import { ResendVerification } from "@/components/shop/forms/AuthForms";
 
 export const metadata = { title: "Checkout" };
 
@@ -45,11 +44,9 @@ export default async function CheckoutPage({ searchParams }: { searchParams: Pro
   const loyalty = customerLoyalty(customer.id);
   const m = (v: number) => formatMoney(v, currency);
 
-  const blocker = !customer.email_verified_at
-    ? "Please verify your email address before placing your first order."
-    : !address
-      ? "Add a delivery address to continue."
-      : q.error ?? (notices.length ? "Your bag changed — please review the updates above." : null);
+  const blocker = !address
+    ? "Add a delivery address to continue."
+    : q.error ?? (notices.length ? "Your bag changed — please review the updates above." : null);
 
   return (
     <section className="container-lux py-14">
@@ -57,12 +54,6 @@ export default async function CheckoutPage({ searchParams }: { searchParams: Pro
       <h1 className="display mt-3">Checkout</h1>
 
       <div className="mt-8 space-y-3">
-        {!customer.email_verified_at && (
-          <div className="notice notice-error">
-            Please verify your email address ({customer.email}) before placing your first order. <ResendVerification />
-            {s.demoMailboxEnabled && <> · <Link href="/demo-mailbox" className="underline underline-offset-4">Open demo mailbox</Link></>}
-          </div>
-        )}
         {notices.map((n, i) => <p key={i} className="notice notice-error">{n.message}</p>)}
       </div>
 

@@ -1,4 +1,4 @@
-import { addHours, addMinutes, db, nowIso, tx } from "@/lib/db";
+import { addMinutes, db, nowIso, tx } from "@/lib/db";
 import { BusinessError } from "@/lib/errors";
 import { getSettings } from "@/lib/settings";
 import { hashPassword, hashPasswordSync, verifyPassword } from "@/lib/auth/password";
@@ -67,7 +67,7 @@ export const loginCustomer = (email: string, password: string) => checkLogin("cu
 export const loginStaff = (email: string, password: string) => checkLogin("staff", email, password);
 
 // ---------------------------------------------------------------------------
-// Registration and email verification
+// Registration
 // ---------------------------------------------------------------------------
 
 export async function registerCustomer(input: {
@@ -89,11 +89,10 @@ export async function registerCustomer(input: {
       )
       .run(input.fullName.trim(), email, normaliseMobile(input.mobile), hash, input.region, input.marketing ? 1 : 0, nowIso()).lastInsertRowid,
   );
-  sendVerificationEmail(id);
   return id;
 }
 
-function issueToken(customerId: number, purpose: "VERIFY_EMAIL" | "RESET_PASSWORD", expires: Date): string {
+function issueToken(customerId: number, purpose: "RESET_PASSWORD", expires: Date): string {
   const token = newToken();
   db().prepare("UPDATE auth_tokens SET used_at = ? WHERE customer_id = ? AND purpose = ? AND used_at IS NULL").run(nowIso(), customerId, purpose);
   db()
@@ -103,29 +102,6 @@ function issueToken(customerId: number, purpose: "VERIFY_EMAIL" | "RESET_PASSWOR
 }
 
 const appUrl = () => process.env.APP_URL ?? "http://localhost:3000";
-
-export function sendVerificationEmail(customerId: number) {
-  const token = issueToken(customerId, "VERIFY_EMAIL", addHours(new Date(), getSettings().verifyLinkHours));
-  notifyCustomer({
-    customerId,
-    subject: "Please verify your email address",
-    email: `Welcome to Metro Shoes. Please verify your email address before placing your first order:\n\n${appUrl()}/verify-email?token=${token}\n\nThis link expires in ${getSettings().verifyLinkHours} hours.`,
-  });
-}
-
-export function verifyEmail(token: string): number {
-  const row = db()
-    .prepare("SELECT customer_id, expires_at, used_at FROM auth_tokens WHERE token_hash = ? AND purpose = 'VERIFY_EMAIL'")
-    .get(hashToken(token)) as { customer_id: number; expires_at: string; used_at: string | null } | undefined;
-  if (!row) throw new BusinessError("This verification link is not valid.");
-  if (row.used_at) throw new BusinessError("This verification link has already been used.");
-  if (new Date(row.expires_at) < new Date()) throw new BusinessError("This verification link has expired. Please request a new one from your account.");
-  tx(() => {
-    db().prepare("UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?").run(nowIso(), hashToken(token));
-    db().prepare("UPDATE customers SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?").run(nowIso(), row.customer_id);
-  });
-  return row.customer_id;
-}
 
 // ---------------------------------------------------------------------------
 // Password reset (link valid for 30 minutes)

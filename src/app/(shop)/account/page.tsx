@@ -3,10 +3,8 @@ import { requireCustomer } from "@/lib/auth/session";
 import { customerLoyalty } from "@/lib/services/loyalty";
 import { storeCreditBalance } from "@/lib/services/returns";
 import { listOrders, CUSTOMER_MESSAGE } from "@/lib/services/orders";
-import { getSettings } from "@/lib/settings";
 import { formatMoney } from "@/lib/money";
 import { ProfileForm, PasswordForm } from "@/components/shop/forms/AccountForms";
-import { ResendVerification } from "@/components/shop/forms/AuthForms";
 
 export const metadata = { title: "My Account" };
 
@@ -15,7 +13,6 @@ const TIER = { BRONZE: "Bronze", SILVER: "Silver", GOLD: "Gold" } as const;
 export default async function AccountPage({ searchParams }: { searchParams: Promise<{ welcome?: string }> }) {
   const c = await requireCustomer();
   const sp = await searchParams;
-  const s = getSettings();
   const loyalty = customerLoyalty(c.id);
   const credit = storeCreditBalance(c.id);
   const recent = listOrders({ customerId: c.id, limit: 3 });
@@ -23,13 +20,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
 
   return (
     <div className="space-y-14">
-      {sp.welcome && <p className="notice notice-ok">Welcome to Metro Shoes. We have emailed you a link to verify your address.</p>}
-      {!c.email_verified_at && (
-        <div className="notice notice-error">
-          Your email address is not yet verified — you need to verify it before placing your first order. <ResendVerification />
-          {s.demoMailboxEnabled && <> · <Link href="/demo-mailbox" className="underline underline-offset-4">Open demo mailbox</Link></>}
-        </div>
-      )}
+      {sp.welcome && <p className="notice notice-ok">Welcome to Metro Shoes. Your account is ready to use.</p>}
 
       <div className="grid gap-6 md:grid-cols-3">
         <div className="bg-espresso p-7 text-ivory">
@@ -49,7 +40,6 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         <div className="bg-porcelain p-7">
           <p className="eyebrow">Email</p>
           <p className="mt-3 break-all text-lg">{c.email}</p>
-          <p className={`mt-2 text-sm ${c.email_verified_at ? "text-sage" : "text-rose"}`}>{c.email_verified_at ? "Verified" : "Not verified"}</p>
         </div>
       </div>
 

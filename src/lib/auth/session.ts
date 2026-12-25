@@ -23,7 +23,6 @@ export interface CustomerSession {
   email: string;
   mobile: string;
   region: "PK" | "UK";
-  email_verified_at: string | null;
 }
 
 export interface StaffSession {
@@ -76,7 +75,7 @@ export async function getCustomer(): Promise<CustomerSession | null> {
   if (!id) return null;
   return (
     (db()
-      .prepare("SELECT id, full_name, email, mobile, region, email_verified_at FROM customers WHERE id = ? AND is_active = 1")
+      .prepare("SELECT id, full_name, email, mobile, region FROM customers WHERE id = ? AND is_active = 1")
       .get(id) as CustomerSession | undefined) ?? null
   );
 }

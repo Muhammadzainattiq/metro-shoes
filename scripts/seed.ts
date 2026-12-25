@@ -27,7 +27,7 @@ async function main() {
 
   const existing = (db().prepare("SELECT COUNT(*) n FROM products").get() as { n: number }).n;
   if (existing > 0) {
-    console.log("Database already seeded – run `npm run db:reset` to start again.");
+    console.log("Database already has products – nothing to seed.");
     return;
   }
   seedDefaultSettings();
@@ -192,7 +192,7 @@ async function main() {
   const sarah = Number(cust.run("Waleed Hussain Thompson", "sarah@example.co.uk", "+447700900123", pw, "UK", iso(-200), iso(-200)).lastInsertRowid);
   const fatima = Number(cust.run("Fatima Raza", "fatima@example.com", "+923211234567", pw, "PK", iso(-400), iso(-400)).lastInsertRowid);
   const mariam = Number(cust.run("Mariam Siddiqui", "mariam@example.com", "+923331234567", pw, "PK", iso(-90), iso(-90)).lastInsertRowid);
-  cust.run("Zoya Unverified", "zoya@example.com", "+923451234567", pw, "PK", null, nowIso());
+  cust.run("Zoya Ahmed", "zoya@example.com", "+923451234567", pw, "PK", null, nowIso());
   const addr = db().prepare(
     "INSERT INTO addresses (customer_id, label, recipient_name, mobile, line1, line2, city, province, postcode, country, is_default, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );

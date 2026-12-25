@@ -26,7 +26,7 @@ export default async function DemoMailboxPage({ searchParams }: { searchParams: 
     <section className="container-lux max-w-3xl py-16">
       <p className="eyebrow">Demonstration</p>
       <h1 className="display mt-3">Demo Mailbox</h1>
-      <p className="notice mt-6">This store does not send real email or SMS. Messages are simulated and shown here so verification and password-reset links can be tested.</p>
+      <p className="notice mt-6">This store does not send real email or SMS. Messages are simulated and shown here so password-reset links can be tested.</p>
       <form className="mt-8 flex items-end gap-4">
         <label className="flex-1"><span className="label">Email address</span><input name="email" type="email" defaultValue={filter} className="field" placeholder="you@example.com" /></label>
         <button className="btn btn-ghost !py-3">Show messages</button>

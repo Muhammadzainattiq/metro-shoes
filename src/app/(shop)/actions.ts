@@ -7,11 +7,10 @@ import { guard, type FormState } from "@/lib/actions";
 import { readCartIdentity, writeCartIdentity, safeNext } from "@/lib/storefront";
 import { addToCart, mergeGuestCart, removeItem, updateQuantity, restoreCartItems } from "@/lib/services/cart";
 import { createSession, destroySession, getCustomer, GUEST_CART_COOKIE, REGION_COOKIE } from "@/lib/auth/session";
-import { loginCustomer, registerCustomer, requestPasswordReset, resetPassword, sendVerificationEmail } from "@/lib/services/accounts";
+import { loginCustomer, registerCustomer, requestPasswordReset, resetPassword } from "@/lib/services/accounts";
 import { toggleWishlist } from "@/lib/services/wishlist";
 import { db, nowIso } from "@/lib/db";
 import { emailSchema, fieldErrors, formInt, formString, passwordSchema, registrationSchema } from "@/lib/validation";
-import { BusinessError } from "@/lib/errors";
 
 // ---------------------------------------------------------------------------
 // Region / currency
@@ -161,14 +160,4 @@ export async function resetPasswordAction(_prev: FormState, formData: FormData):
   });
   if (!result.ok) return result;
   redirect("/login?reset=1");
-}
-
-export async function resendVerificationAction(): Promise<FormState> {
-  const customer = await getCustomer();
-  if (!customer) redirect("/login");
-  return guard("storefront.resendVerification", () => {
-    if (customer.email_verified_at) throw new BusinessError("Your email address is already verified.");
-    sendVerificationEmail(customer.id);
-    return { ok: true, message: `We have sent a new verification link to ${customer.email}.` };
-  });
 }

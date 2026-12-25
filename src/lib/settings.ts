@@ -54,7 +54,6 @@ export interface BusinessSettings {
   maxFailedLogins: number;
   lockoutMinutes: number;
   resetLinkMinutes: number;
-  verifyLinkHours: number;
   maxAddresses: number;
   // A3 cart
   loggedInCartDays: number;
@@ -107,7 +106,6 @@ export const DEFAULT_SETTINGS: BusinessSettings = {
   maxFailedLogins: 5,
   lockoutMinutes: 15,
   resetLinkMinutes: 30,
-  verifyLinkHours: 48,
   maxAddresses: 5,
   loggedInCartDays: 30,
   lowStockThreshold: 5,
@@ -150,7 +148,6 @@ export const SETTING_DESCRIPTIONS: Partial<Record<keyof BusinessSettings, string
   maxFailedLogins: "Failed logins before an account is locked – A2/A14",
   lockoutMinutes: "Account lockout duration (minutes) – A2",
   resetLinkMinutes: "Password-reset link lifetime (minutes) – A2",
-  verifyLinkHours: "Email verification link lifetime (hours)",
   maxAddresses: "Maximum saved delivery addresses – A2",
   loggedInCartDays: "Logged-in carts are kept for this many days – A3",
   lowStockThreshold: "Low-stock alert when available stock falls to this level or below – A12",

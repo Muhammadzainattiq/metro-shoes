@@ -90,10 +90,8 @@ export type PlaceOrderResult =
 
 export function placeOrder(input: PlaceOrderInput): PlaceOrderResult {
   const s = getSettings();
-  const customer = db().prepare("SELECT id, email_verified_at FROM customers WHERE id = ?").get(input.customerId) as { id: number; email_verified_at: string | null } | undefined;
+  const customer = db().prepare("SELECT id FROM customers WHERE id = ?").get(input.customerId) as { id: number } | undefined;
   if (!customer) return { ok: false, error: "Please sign in again." };
-  if (!customer.email_verified_at)
-    return { ok: false, error: "Please verify your email address before placing your first order. We have sent you a verification link – you can resend it from My Account." };
 
   const address: AddressRow | undefined = getAddress(input.customerId, input.addressId);
   if (!address) return { ok: false, error: "Choose a delivery address.", fieldErrors: { addressId: "Choose a delivery address." } };
