@@ -10,8 +10,8 @@ export default async function MovementsAdmin({ searchParams }: { searchParams: S
   await requireStaff();
   const sp = await searchParams;
   const variant = sp.variant ? Number(sp.variant) : undefined;
-  const sku = variant ? (db().prepare("SELECT sku FROM product_variants WHERE id = ?").get(variant) as { sku: string } | undefined)?.sku : undefined;
-  const rows = movementHistory(variant, 300);
+  const sku = variant ? (await db().prepare("SELECT sku FROM product_variants WHERE id = ?").get(variant) as { sku: string } | undefined)?.sku : undefined;
+  const rows = await movementHistory(variant, 300);
   return (
     <div>
       <PageHead title={sku ? `Stock movements · ${sku}` : "Stock movements"} sub="Every change to on-hand or reserved stock, with who, when and why (A12)" actions={variant ? <Link href="/admin/inventory/movements" className="adm-btn adm-btn-ghost">All SKUs</Link> : null} />

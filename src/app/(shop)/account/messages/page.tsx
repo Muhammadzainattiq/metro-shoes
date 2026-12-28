@@ -5,7 +5,7 @@ export const metadata = { title: "Messages" };
 
 export default async function MessagesPage() {
   const c = await requireCustomer("/account/messages");
-  const rows = db().prepare("SELECT id, channel, subject, body, created_at FROM notifications WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 100").all(c.id) as { id: number; channel: string; subject: string; body: string; created_at: string }[];
+  const rows = await db().prepare("SELECT id, channel, subject, body, created_at FROM notifications WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 100").all(c.id) as { id: number; channel: string; subject: string; body: string; created_at: string }[];
   return (
     <div>
       <h2 className="text-2xl">Messages</h2>

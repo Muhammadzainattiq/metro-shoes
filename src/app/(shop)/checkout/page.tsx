@@ -25,9 +25,9 @@ const PAY_LABEL: Record<PaymentMethod, { title: string; text: string }> = {
 export default async function CheckoutPage({ searchParams }: { searchParams: Promise<{ address?: string; pay?: string; promo?: string }> }) {
   const customer = await requireCustomer("/checkout");
   const sp = await searchParams;
-  const s = getSettings();
-  const addresses = listAddresses(customer.id);
-  const { lines, notices } = reconcileCart({ customerId: customer.id });
+  const s = await getSettings();
+  const addresses = await listAddresses(customer.id);
+  const { lines, notices } = await reconcileCart({ customerId: customer.id });
   if (lines.length === 0 && notices.length === 0) redirect("/bag");
 
   const address = addresses.find((a) => String(a.id) === sp.address) ?? addresses.find((a) => a.is_default) ?? addresses[0];
@@ -40,8 +40,8 @@ export default async function CheckoutPage({ searchParams }: { searchParams: Pro
   const allowed: PaymentMethod[] = country === "PK" ? ["CARD", "COD", "BANK_TRANSFER"] : ["CARD"];
   const pay = (allowed as string[]).includes(sp.pay ?? "") ? (sp.pay as PaymentMethod) : "CARD";
   const promo = (sp.promo ?? "").trim().toUpperCase().slice(0, 30);
-  const q = buildQuote({ customerId: customer.id, country, paymentMethod: pay, promoCode: promo || null, lock: lockInfo?.lock ?? null, lines });
-  const loyalty = customerLoyalty(customer.id);
+  const q = await buildQuote({ customerId: customer.id, country, paymentMethod: pay, promoCode: promo || null, lock: lockInfo?.lock ?? null, lines });
+  const loyalty = await customerLoyalty(customer.id);
   const m = (v: number) => formatMoney(v, currency);
 
   const blocker = !address

@@ -2,16 +2,17 @@
  * Seed the Metro Shoes database with a realistic catalogue, staff, customers,
  * promo codes and a history of orders that exercise every workflow.
  *
- *   npm run db:reset   – delete storage/metro-shoes.db and seed from scratch
  *   npm run db:seed    – seed an empty database
+ *   npm run db:reset   – ERASE every table in the database that DATABASE_URL points to, then seed it.
+ *                        The database is shared, so this only runs with -- --yes-erase-everything
  */
 import fs from "node:fs";
 import path from "node:path";
 
-const storage = process.env.STORAGE_DIR ?? path.join(process.cwd(), "storage");
-if (process.argv.includes("--reset")) {
-  for (const f of ["metro-shoes.db", "metro-shoes.db-wal", "metro-shoes.db-shm"]) fs.rmSync(path.join(storage, f), { force: true });
-  fs.rmSync(path.join(storage, "outbox"), { recursive: true, force: true });
+const reset = process.argv.includes("--reset");
+if (reset && !process.argv.includes("--yes-erase-everything")) {
+  console.error("db:reset erases ALL customers, orders and products in the shared Supabase database.\nTo go ahead, run: npm run db:reset -- --yes-erase-everything");
+  process.exit(1);
 }
 
 async function main() {
@@ -25,12 +26,18 @@ async function main() {
   const orders = await import("@/lib/services/orders");
   const returns = await import("@/lib/services/returns");
 
-  const existing = (db().prepare("SELECT COUNT(*) n FROM products").get() as { n: number }).n;
+  if (reset) {
+    const tables = (await db().prepare("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").all()) as { tablename: string }[];
+    await db().prepare(`TRUNCATE ${tables.map((t) => `public."${t.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`).run();
+    fs.rmSync(path.join(process.env.STORAGE_DIR ?? path.join(process.cwd(), "storage"), "outbox"), { recursive: true, force: true });
+  }
+
+  const existing = (await db().prepare("SELECT COUNT(*) n FROM products").get() as { n: number }).n;
   if (existing > 0) {
     console.log("Database already has products – nothing to seed.");
     return;
   }
-  seedDefaultSettings();
+  await seedDefaultSettings();
 
   // Deterministic pseudo-random numbers so every seed is identical.
   let seed = 20261215;
@@ -39,7 +46,7 @@ async function main() {
 
   // ---------------------------------------------------------------- size guide
   const sg = db().prepare("INSERT INTO size_guide (uk_size, eu_size, sort_order) VALUES (?, ?, ?)");
-  for (let uk = 3; uk <= 8; uk += 0.5) sg.run(uk, uk + 33, uk * 10);
+  for (let uk = 3; uk <= 8; uk += 0.5) await sg.run(uk, uk + 33, uk * 10);
 
   // ---------------------------------------------------------------- categories
   const cat = db().prepare("INSERT INTO categories (parent_id, slug, name, description, image, sort_order) VALUES (?, ?, ?, ?, ?, ?)");
@@ -52,10 +59,10 @@ async function main() {
     ["accessories", "Accessories", "Wallets, belts, sunglasses, scarves, jewellery and shoe care.", "/images/catalogue/ed-flatlay.jpg", [
       ["wallets", "Wallets"], ["belts", "Belts"], ["sunglasses", "Sunglasses"], ["scarves", "Scarves"], ["jewellery", "Jewellery"], ["shoe-care", "Shoe Care"]]],
   ];
-  tree.forEach(([slug, name, desc, img, subs], i) => {
-    catIds[slug] = Number(cat.run(null, slug, name, desc, img, i).lastInsertRowid);
-    subs.forEach(([s, n], j) => (catIds[`${slug}/${s}`] = Number(cat.run(catIds[slug], s, n, null, null, j).lastInsertRowid)));
-  });
+  for (const [i, [slug, name, desc, img, subs]] of tree.entries()) {
+    catIds[slug] = Number((await cat.run(null, slug, name, desc, img, i)).lastInsertRowid);
+    for (const [j, [s, n]] of subs.entries()) catIds[`${slug}/${s}`] = Number((await cat.run(catIds[slug], s, n, null, null, j)).lastInsertRowid);
+  }
 
   // ---------------------------------------------------------------- products
   const { BLACK, IVORY, NUDE, TAN, GOLD, SILVER, WHITE, EXTRA_PRODUCTS, insertProducts, seededRandom } = await import("./catalogue");
@@ -135,38 +142,38 @@ async function main() {
   const variantBySku: Record<string, number> = {};
   let originalSkus: string[] = [];
 
-  tx(() => {
-    insertProducts(P, catIds, rand, variantBySku);
+  await tx(async () => {
+    await insertProducts(P, catIds, rand, variantBySku);
     // Later additions get their own random stream so the original catalogue's stock and the
     // seeded order history below stay exactly as they were.
     originalSkus = Object.keys(variantBySku);
-    insertProducts(EXTRA_PRODUCTS, catIds, seededRandom(20261221), variantBySku);
+    await insertProducts(EXTRA_PRODUCTS, catIds, seededRandom(20261221), variantBySku);
     // Guarantee stock for the A16 worked-example products and make one product entirely sold out.
     for (const sku of originalSkus) {
       if (/^MS-(HL-103|TB-701|SC-809|BT-501|CL-703|SN-401|SD-305|WL-801|HL-101|CB-709|SD-306|BT-503|SG-807|HL-106)-/.test(sku)) {
         const vid = variantBySku[sku];
-        const have = (db().prepare("SELECT stock_on_hand FROM inventory WHERE variant_id = ?").get(vid) as { stock_on_hand: number }).stock_on_hand;
-        if (have < 12) applyMovement({ variantId: vid, type: "SUPPLIER_DELIVERY", onHandChange: 12 - have, reservedChange: 0, reason: "Opening delivery – Spring order", actor: seedActor });
+        const have = (await db().prepare("SELECT stock_on_hand FROM inventory WHERE variant_id = ?").get(vid) as { stock_on_hand: number }).stock_on_hand;
+        if (have < 12) await applyMovement({ variantId: vid, type: "SUPPLIER_DELIVERY", onHandChange: 12 - have, reservedChange: 0, reason: "Opening delivery – Spring order", actor: seedActor });
       }
       if (sku.startsWith("MS-CR-818-")) {
         const vid = variantBySku[sku];
-        const have = (db().prepare("SELECT stock_on_hand FROM inventory WHERE variant_id = ?").get(vid) as { stock_on_hand: number }).stock_on_hand;
-        if (have > 0) applyMovement({ variantId: vid, type: "MANUAL_ADJUSTMENT", onHandChange: -have, reservedChange: 0, reason: "Stock count: none on shelf (demonstrates sold-out listing)", actor: seedActor });
+        const have = (await db().prepare("SELECT stock_on_hand FROM inventory WHERE variant_id = ?").get(vid) as { stock_on_hand: number }).stock_on_hand;
+        if (have > 0) await applyMovement({ variantId: vid, type: "MANUAL_ADJUSTMENT", onHandChange: -have, reservedChange: 0, reason: "Stock count: none on shelf (demonstrates sold-out listing)", actor: seedActor });
       }
     }
     // The "last unit" demo variant: exactly one available.
     const lastUnit = variantBySku["MS-BR-601-SLV-6"];
-    const lu = (db().prepare("SELECT stock_on_hand FROM inventory WHERE variant_id = ?").get(lastUnit) as { stock_on_hand: number }).stock_on_hand;
-    applyMovement({ variantId: lastUnit, type: "MANUAL_ADJUSTMENT", onHandChange: 1 - lu, reservedChange: 0, reason: "Stock count adjustment", actor: seedActor });
+    const lu = (await db().prepare("SELECT stock_on_hand FROM inventory WHERE variant_id = ?").get(lastUnit) as { stock_on_hand: number }).stock_on_hand;
+    await applyMovement({ variantId: lastUnit, type: "MANUAL_ADJUSTMENT", onHandChange: 1 - lu, reservedChange: 0, reason: "Stock count adjustment", actor: seedActor });
   });
 
   // ---------------------------------------------------------------- staff
   const staff = db().prepare("INSERT INTO staff (full_name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)");
-  staff.run("Waleed Hussain", "admin@metroshoes.pk", hashPasswordSync("MetroAdmin2026"), "ADMIN", nowIso());
-  staff.run("Bilal Ahmed", "orders@metroshoes.pk", hashPasswordSync("OrderDesk2026"), "ORDER_HANDLER", nowIso());
-  staff.run("Usman Tariq", "warehouse@metroshoes.pk", hashPasswordSync("Warehouse2026"), "WAREHOUSE", nowIso());
+  await staff.run("Waleed Hussain", "admin@metroshoes.pk", hashPasswordSync("MetroAdmin2026"), "ADMIN", nowIso());
+  await staff.run("Bilal Ahmed", "orders@metroshoes.pk", hashPasswordSync("OrderDesk2026"), "ORDER_HANDLER", nowIso());
+  await staff.run("Usman Tariq", "warehouse@metroshoes.pk", hashPasswordSync("Warehouse2026"), "WAREHOUSE", nowIso());
 
-  db().prepare("INSERT INTO suppliers (name, contact) VALUES (?, ?), (?, ?), (?, ?)").run(
+  await db().prepare("INSERT INTO suppliers (name, contact) VALUES (?, ?), (?, ?), (?, ?)").run(
     "Anarkali Leather Works, Faisalabad", "+92 42 3500 0000",
     "Karachi Footwear Manufacturing", "+92 21 3400 0000",
     "Silk Route Textiles", "+44 20 7946 0000",
@@ -178,32 +185,32 @@ async function main() {
   );
   const day = 86_400_000;
   const iso = (offsetDays: number) => new Date(Date.now() + offsetDays * day).toISOString();
-  promo.run("WELCOME10", "10% off your first full-price order", "PERCENT", 1000, iso(-60), iso(120), 500_000, null, 1, nowIso());
-  promo.run("SAVE1500", "Rs 1,500 off full-price orders over Rs 10,000", "FIXED", 150_000, iso(-30), iso(60), 1_000_000, 500, 2, nowIso());
-  promo.run("BRIDAL15", "15% off the Bridal Atelier", "PERCENT", 1500, iso(-10), iso(90), 2_000_000, 100, 1, nowIso());
-  promo.run("SUMMER25", "Summer 2026 – expired", "PERCENT", 2500, iso(-200), iso(-100), null, null, null, nowIso());
-  promo.run("NEWYEAR27", "New Year 2027 – not started yet", "PERCENT", 1200, iso(17), iso(45), null, null, null, nowIso());
-  promo.run("FLASH50", "Flash code – limited to one use, already used", "PERCENT", 5000, iso(-5), iso(30), null, 1, 1, nowIso());
+  await promo.run("WELCOME10", "10% off your first full-price order", "PERCENT", 1000, iso(-60), iso(120), 500_000, null, 1, nowIso());
+  await promo.run("SAVE1500", "Rs 1,500 off full-price orders over Rs 10,000", "FIXED", 150_000, iso(-30), iso(60), 1_000_000, 500, 2, nowIso());
+  await promo.run("BRIDAL15", "15% off the Bridal Atelier", "PERCENT", 1500, iso(-10), iso(90), 2_000_000, 100, 1, nowIso());
+  await promo.run("SUMMER25", "Summer 2026 – expired", "PERCENT", 2500, iso(-200), iso(-100), null, null, null, nowIso());
+  await promo.run("NEWYEAR27", "New Year 2027 – not started yet", "PERCENT", 1200, iso(17), iso(45), null, null, null, nowIso());
+  await promo.run("FLASH50", "Flash code – limited to one use, already used", "PERCENT", 5000, iso(-5), iso(30), null, 1, 1, nowIso());
 
   // ---------------------------------------------------------------- customers
   const cust = db().prepare("INSERT INTO customers (full_name, email, mobile, password_hash, region, email_verified_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const pw = hashPasswordSync("Customer2026");
-  const ayesha = Number(cust.run("Ayesha Khan", "ayesha@example.com", "+923001234567", pw, "PK", iso(-300), iso(-300)).lastInsertRowid);
-  const sarah = Number(cust.run("Waleed Hussain Thompson", "sarah@example.co.uk", "+447700900123", pw, "UK", iso(-200), iso(-200)).lastInsertRowid);
-  const fatima = Number(cust.run("Fatima Raza", "fatima@example.com", "+923211234567", pw, "PK", iso(-400), iso(-400)).lastInsertRowid);
-  const mariam = Number(cust.run("Mariam Siddiqui", "mariam@example.com", "+923331234567", pw, "PK", iso(-90), iso(-90)).lastInsertRowid);
-  cust.run("Zoya Ahmed", "zoya@example.com", "+923451234567", pw, "PK", null, nowIso());
+  const ayesha = Number((await cust.run("Ayesha Khan", "ayesha@example.com", "+923001234567", pw, "PK", iso(-300), iso(-300))).lastInsertRowid);
+  const sarah = Number((await cust.run("Waleed Hussain Thompson", "sarah@example.co.uk", "+447700900123", pw, "UK", iso(-200), iso(-200))).lastInsertRowid);
+  const fatima = Number((await cust.run("Fatima Raza", "fatima@example.com", "+923211234567", pw, "PK", iso(-400), iso(-400))).lastInsertRowid);
+  const mariam = Number((await cust.run("Mariam Siddiqui", "mariam@example.com", "+923331234567", pw, "PK", iso(-90), iso(-90))).lastInsertRowid);
+  await cust.run("Zoya Ahmed", "zoya@example.com", "+923451234567", pw, "PK", null, nowIso());
   const addr = db().prepare(
     "INSERT INTO addresses (customer_id, label, recipient_name, mobile, line1, line2, city, province, postcode, country, is_default, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
-  const ayeshaAddr = Number(addr.run(ayesha, "Home", "Ayesha Khan", "+923001234567", "House 21, Street 4, F-7/2", null, "Islamabad", "Islamabad Capital Territory", null, "PK", 1, nowIso()).lastInsertRowid);
-  addr.run(ayesha, "Office", "Ayesha Khan", "+923001234567", "Floor 3, Blue Area Tower", "Jinnah Avenue", "Islamabad", "Islamabad Capital Territory", null, "PK", 0, nowIso());
-  const sarahAddr = Number(addr.run(sarah, "Home", "Waleed Hussain Thompson", "+447700900123", "14 Kensington Court", null, "London", null, "W8 5DL", "UK", 1, nowIso()).lastInsertRowid);
-  const fatimaAddr = Number(addr.run(fatima, "Home", "Fatima Raza", "+923211234567", "45-C Gulberg III", null, "Faisalabad", "Punjab", null, "PK", 1, nowIso()).lastInsertRowid);
-  const mariamAddr = Number(addr.run(mariam, "Home", "Mariam Siddiqui", "+923331234567", "Plot 12, Block 5, Clifton", null, "Karachi", "Sindh", null, "PK", 1, nowIso()).lastInsertRowid);
+  const ayeshaAddr = Number((await addr.run(ayesha, "Home", "Ayesha Khan", "+923001234567", "House 21, Street 4, F-7/2", null, "Islamabad", "Islamabad Capital Territory", null, "PK", 1, nowIso())).lastInsertRowid);
+  await addr.run(ayesha, "Office", "Ayesha Khan", "+923001234567", "Floor 3, Blue Area Tower", "Jinnah Avenue", "Islamabad", "Islamabad Capital Territory", null, "PK", 0, nowIso());
+  const sarahAddr = Number((await addr.run(sarah, "Home", "Waleed Hussain Thompson", "+447700900123", "14 Kensington Court", null, "London", null, "W8 5DL", "UK", 1, nowIso())).lastInsertRowid);
+  const fatimaAddr = Number((await addr.run(fatima, "Home", "Fatima Raza", "+923211234567", "45-C Gulberg III", null, "Faisalabad", "Punjab", null, "PK", 1, nowIso())).lastInsertRowid);
+  const mariamAddr = Number((await addr.run(mariam, "Home", "Mariam Siddiqui", "+923331234567", "Plot 12, Block 5, Clifton", null, "Karachi", "Sindh", null, "PK", 1, nowIso())).lastInsertRowid);
 
   // ---------------------------------------------------------------- exchange rate
-  let rate = await fetchLiveRate();
+  const rate = await fetchLiveRate();
   if (!rate) console.log("Live exchange rate unavailable – the clearly-labelled demonstration rate will be used.");
   const active = await getActiveRate();
 
@@ -216,61 +223,61 @@ async function main() {
   const bagSkus = originalSkus.filter((s) => /^MS-(TB|CL|SH|CB|BP)-/.test(s));
   const accSkus = originalSkus.filter((s) => /^MS-(WL|BL|SG|SC|JW|CR)-/.test(s) && !s.startsWith("MS-CR-818") && !/^MS-JW-(812|813|815)/.test(s));
 
-  function shift(orderId: number, daysBack: number) {
+  async function shift(orderId: number, daysBack: number) {
     // move every timestamp of this order back in time so dashboards show history
     const ms = daysBack * day;
-    const move = (table: string, col: string, where = "order_id") =>
-      db().prepare(`UPDATE ${table} SET ${col} = strftime('%Y-%m-%dT%H:%M:%fZ', julianday(${col}) - ?) WHERE ${where} = ? AND ${col} IS NOT NULL`).run(ms / day, orderId);
-    for (const c of ["placed_at", "confirmed_at", "status_changed_at", "confirmation_deadline", "payment_deadline", "delivered_at"]) move("orders", c, "id");
-    move("order_status_history", "created_at");
-    move("payments", "created_at");
-    move("contact_attempts", "contacted_at");
-    move("stock_movements", "created_at");
-    move("notifications", "created_at");
-    move("promo_redemptions", "created_at");
+    const move = async (table: string, col: string, where = "order_id") =>
+      await db().prepare(`UPDATE ${table} SET ${col} = to_char((${col}::timestamptz AT TIME ZONE 'UTC') - ?::float8 * interval '1 day', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') WHERE ${where} = ? AND ${col} IS NOT NULL`).run(ms / day, orderId);
+    for (const c of ["placed_at", "confirmed_at", "status_changed_at", "confirmation_deadline", "payment_deadline", "delivered_at"]) await move("orders", c, "id");
+    await move("order_status_history", "created_at");
+    await move("payments", "created_at");
+    await move("contact_attempts", "contacted_at");
+    await move("stock_movements", "created_at");
+    await move("notifications", "created_at");
+    await move("promo_redemptions", "created_at");
   }
   // Spread stage timings so "average time per stage" is realistic.
-  function stagger(orderId: number) {
-    const rows = db().prepare("SELECT id FROM order_status_history WHERE order_id = ? ORDER BY id").all(orderId) as { id: number }[];
+  async function stagger(orderId: number) {
+    const rows = await db().prepare("SELECT id FROM order_status_history WHERE order_id = ? ORDER BY id").all(orderId) as { id: number }[];
     let hours = 0;
     for (const r of rows) {
-      db().prepare("UPDATE order_status_history SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', julianday(created_at) + ?) WHERE id = ?").run(hours / 24, r.id);
+      await db().prepare(`UPDATE order_status_history SET created_at = to_char((created_at::timestamptz AT TIME ZONE 'UTC') + ?::float8 * interval '1 day', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') WHERE id = ?`).run(hours / 24, r.id);
       hours += 0.5 + rand() * 5.5;
     }
   }
 
-  function buy(customerId: number, addressId: number, skus: string[], method: "CARD" | "COD" | "BANK_TRANSFER", promoCode?: string): number | null {
+  async function buy(customerId: number, addressId: number, skus: string[], method: "CARD" | "COD" | "BANK_TRANSFER", promoCode?: string): Promise<number | null> {
     for (const sku of skus) {
       try {
-        addToCart({ customerId }, variantBySku[sku], 1);
+        await addToCart({ customerId }, variantBySku[sku], 1);
       } catch {
         /* skip unavailable */
       }
     }
-    const country = (db().prepare("SELECT country FROM addresses WHERE id = ?").get(addressId) as { country: string }).country;
-    if (country === "UK" && active) createLock(customerId, active);
-    const res = placeOrder({ customerId, actor: { type: "CUSTOMER", id: customerId, label: "customer" }, addressId, paymentMethod: method, card: method === "CARD" ? card : null, promoCode });
+    const country = (await db().prepare("SELECT country FROM addresses WHERE id = ?").get(addressId) as { country: string }).country;
+    if (country === "UK" && active) await createLock(customerId, active);
+    const res = await placeOrder({ customerId, actor: { type: "CUSTOMER", id: customerId, label: "customer" }, addressId, paymentMethod: method, card: method === "CARD" ? card : null, promoCode });
     if (!res.ok) {
-      db().prepare("DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE customer_id = ?)").run(customerId);
+      await db().prepare("DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE customer_id = ?)").run(customerId);
       return null;
     }
-    return orders.getOrderByNumber(res.orderNumber)!.id;
+    return (await orders.getOrderByNumber(res.orderNumber))!.id;
   }
 
-  function progress(id: number, to: "CONFIRMED" | "PICKING" | "DISPATCHED" | "OUT" | "DELIVERED") {
-    const o = orders.getOrderById(id)!;
-    if (o.payment_method === "BANK_TRANSFER") orders.markBankTransferReceived(id, handler, "TRF-" + o.order_number.slice(-4));
-    orders.recordContactAttempt({ orderId: id, staffId: 2, role: "ORDER_HANDLER", actor: handler, method: "PHONE", outcome: "CONFIRMED", notes: "Customer confirmed size and address" });
+  async function progress(id: number, to: "CONFIRMED" | "PICKING" | "DISPATCHED" | "OUT" | "DELIVERED") {
+    const o = (await orders.getOrderById(id))!;
+    if (o.payment_method === "BANK_TRANSFER") await orders.markBankTransferReceived(id, handler, "TRF-" + o.order_number.slice(-4));
+    await orders.recordContactAttempt({ orderId: id, staffId: 2, role: "ORDER_HANDLER", actor: handler, method: "PHONE", outcome: "CONFIRMED", notes: "Customer confirmed size and address" });
     if (to === "CONFIRMED") return;
-    orders.startPicking(id, wh, "WAREHOUSE");
-    for (const it of orders.orderItems(id)) orders.setItemPicked(id, it.id, true, "WAREHOUSE");
+    await orders.startPicking(id, wh, "WAREHOUSE");
+    for (const it of await orders.orderItems(id)) await orders.setItemPicked(id, it.id, true, "WAREHOUSE");
     if (to === "PICKING") return;
-    orders.dispatchOrder(id, pick(["TCS Express", "Leopards Courier", "Royal Mail Tracked"]), `TRK${Math.floor(rand() * 9e8 + 1e8)}`, wh, "WAREHOUSE");
+    await orders.dispatchOrder(id, pick(["TCS Express", "Leopards Courier", "Royal Mail Tracked"]), `TRK${Math.floor(rand() * 9e8 + 1e8)}`, wh, "WAREHOUSE");
     if (to === "DISPATCHED") return;
-    orders.markOutForDelivery(id, wh, "WAREHOUSE");
+    await orders.markOutForDelivery(id, wh, "WAREHOUSE");
     if (to === "OUT") return;
-    const fresh = orders.getOrderById(id)!;
-    orders.markDelivered(id, wh, "WAREHOUSE", fresh.payment_method === "COD" ? fresh.order_total : null);
+    const fresh = (await orders.getOrderById(id))!;
+    await orders.markDelivered(id, wh, "WAREHOUSE", fresh.payment_method === "COD" ? fresh.order_total : null);
   }
 
   // Ayesha – Silver tier history (delivered orders worth > Rs 50,000 in the last 12 months)
@@ -283,11 +290,11 @@ async function main() {
     [fatima, fatimaAddr, ["MS-BT-502-NUD-6", "MS-SH-708-TEA-L"], "CARD", 45, "DELIVERED"],
   ];
   for (const [c, a, skus, m, days, stage] of histories) {
-    const id = buy(c, a, skus, m);
+    const id = await buy(c, a, skus, m);
     if (id) {
-      progress(id, stage);
-      stagger(id);
-      shift(id, days);
+      await progress(id, stage);
+      await stagger(id);
+      await shift(id, days);
     }
   }
 
@@ -299,93 +306,95 @@ async function main() {
     const isUk = c === sarah;
     const skus = [pick(shoeSkus), ...(rand() < 0.5 ? [pick(bagSkus)] : []), ...(rand() < 0.4 ? [pick(accSkus)] : [])];
     const method = isUk ? "CARD" : pick(["CARD", "CARD", "COD", "BANK_TRANSFER"] as const);
-    const id = buy(c, a, skus, method);
+    const id = await buy(c, a, skus, method);
     if (!id) continue;
     if (i % 9 === 4) {
-      orders.cancelOrder(id, handler, "Customer changed their mind during the confirmation call", "ORDER_HANDLER");
+      await orders.cancelOrder(id, handler, "Customer changed their mind during the confirmation call", "ORDER_HANDLER");
     } else {
       // keep Waleed Hussain in the Bronze tier (no completed UK orders) so A16 Example 2 can be reproduced
-      progress(id, isUk ? "DISPATCHED" : stages[i % stages.length]);
+      await progress(id, isUk ? "DISPATCHED" : stages[i % stages.length]);
     }
-    stagger(id);
-    shift(id, 2 + (i % 13) + rand() * 0.6);
+    await stagger(id);
+    await shift(id, 2 + (i % 13) + rand() * 0.6);
   }
 
   // A completed return with refund, and a return awaiting receipt.
-  const retOrder = buy(mariam, mariamAddr, ["MS-SN-401-WHT-5", "MS-SC-809-GRD"], "CARD");
+  const retOrder = await buy(mariam, mariamAddr, ["MS-SN-401-WHT-5", "MS-SC-809-GRD"], "CARD");
   if (retOrder) {
-    progress(retOrder, "DELIVERED");
-    const items = orders.orderItems(retOrder);
-    const rid = returns.requestReturn({ orderId: retOrder, customerId: mariam, actor: { type: "CUSTOMER", id: mariam, label: "Mariam Siddiqui (customer)" }, items: items.map((i) => ({ orderItemId: i.id, quantity: 1 })), reasonCode: "WRONG_SIZE", reasonText: "The sneakers are half a size too small.", salePreference: "STORE_CREDIT", confirmedCondition: true });
+    await progress(retOrder, "DELIVERED");
+    const items = await orders.orderItems(retOrder);
+    const rid = await returns.requestReturn({ orderId: retOrder, customerId: mariam, actor: { type: "CUSTOMER", id: mariam, label: "Mariam Siddiqui (customer)" }, items: items.map((i) => ({ orderItemId: i.id, quantity: 1 })), reasonCode: "WRONG_SIZE", reasonText: "The sneakers are half a size too small.", salePreference: "STORE_CREDIT", confirmedCondition: true });
     const conds: Record<number, "RESELLABLE"> = {};
-    for (const it of returns.returnItems(rid)) conds[it.id] = "RESELLABLE";
-    returns.receiveReturn(rid, conds, wh, "WAREHOUSE", "Both items unworn in original box");
-    returns.completeRefund(rid, handler, "ORDER_HANDLER");
-    stagger(retOrder);
-    shift(retOrder, 3);
+    for (const it of await returns.returnItems(rid)) conds[it.id] = "RESELLABLE";
+    await returns.receiveReturn(rid, conds, wh, "WAREHOUSE", "Both items unworn in original box");
+    await returns.completeRefund(rid, handler, "ORDER_HANDLER");
+    await stagger(retOrder);
+    await shift(retOrder, 3);
   }
-  const retOrder2 = buy(ayesha, ayeshaAddr, ["MS-SD-305-BLS-5", "MS-WL-801-COG"], "COD");
+  const retOrder2 = await buy(ayesha, ayeshaAddr, ["MS-SD-305-BLS-5", "MS-WL-801-COG"], "COD");
   if (retOrder2) {
-    progress(retOrder2, "DELIVERED");
-    const items = orders.orderItems(retOrder2);
-    returns.requestReturn({ orderId: retOrder2, customerId: ayesha, actor: { type: "CUSTOMER", id: ayesha, label: "Ayesha Khan (customer)" }, items: [{ orderItemId: items[0].id, quantity: 1 }], reasonCode: "FAULTY", reasonText: "One strap came loose on the first wear.", confirmedCondition: true });
+    await progress(retOrder2, "DELIVERED");
+    const items = await orders.orderItems(retOrder2);
+    await returns.requestReturn({ orderId: retOrder2, customerId: ayesha, actor: { type: "CUSTOMER", id: ayesha, label: "Ayesha Khan (customer)" }, items: [{ orderItemId: items[0].id, quantity: 1 }], reasonCode: "FAULTY", reasonText: "One strap came loose on the first wear.", confirmedCondition: true });
   }
 
   // Exhaust FLASH50 (total usage limit 1) so the "used up" message can be demonstrated.
-  const flash = buy(fatima, fatimaAddr, ["MS-TB-701-COG-L"], "CARD", "FLASH50");
-  if (flash) progress(flash, "CONFIRMED");
+  const flash = await buy(fatima, fatimaAddr, ["MS-TB-701-COG-L"], "CARD", "FLASH50");
+  if (flash) await progress(flash, "CONFIRMED");
 
   // One order mid-way through picking & packing, for the warehouse demo.
-  const picking = buy(mariam, mariamAddr, ["MS-HL-101-BLK-5", "MS-CB-709-COG-L"], "CARD");
+  const picking = await buy(mariam, mariamAddr, ["MS-HL-101-BLK-5", "MS-CB-709-COG-L"], "CARD");
   if (picking) {
-    progress(picking, "CONFIRMED");
-    orders.startPicking(picking, wh, "WAREHOUSE");
-    orders.setItemPicked(picking, orders.orderItems(picking)[0].id, true, "WAREHOUSE");
-    stagger(picking);
-    shift(picking, 0.3);
+    await progress(picking, "CONFIRMED");
+    await orders.startPicking(picking, wh, "WAREHOUSE");
+    await orders.setItemPicked(picking, (await orders.orderItems(picking))[0].id, true, "WAREHOUSE");
+    await stagger(picking);
+    await shift(picking, 0.3);
   }
 
   // Fresh orders awaiting confirmation (one card, one COD, one bank transfer, one UK).
-  buy(mariam, mariamAddr, ["MS-HL-101-IVR-5", "MS-CB-709-COG-L"], "CARD");
-  buy(fatima, fatimaAddr, ["MS-SD-306-IVR-6"], "COD");
-  buy(mariam, mariamAddr, ["MS-BT-503-COG-6", "MS-SG-807-BLK"], "BANK_TRANSFER");
-  buy(sarah, sarahAddr, ["MS-HL-106-RSO-5", "MS-CL-703-RSQ-L"], "CARD");
+  await buy(mariam, mariamAddr, ["MS-HL-101-IVR-5", "MS-CB-709-COG-L"], "CARD");
+  await buy(fatima, fatimaAddr, ["MS-SD-306-IVR-6"], "COD");
+  await buy(mariam, mariamAddr, ["MS-BT-503-COG-6", "MS-SG-807-BLK"], "BANK_TRANSFER");
+  await buy(sarah, sarahAddr, ["MS-HL-106-RSO-5", "MS-CL-703-RSQ-L"], "CARD");
 
   // Ayesha's bag is left with the A16 Example 1 items so it can be reproduced at checkout.
-  db().prepare("DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE customer_id = ?)").run(ayesha);
-  for (const sku of ["MS-HL-103-NVY-5", "MS-TB-701-COG-L", "MS-SC-809-GRD"]) addToCart({ customerId: ayesha }, variantBySku[sku], 1);
+  await db().prepare("DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE customer_id = ?)").run(ayesha);
+  for (const sku of ["MS-HL-103-NVY-5", "MS-TB-701-COG-L", "MS-SC-809-GRD"]) await addToCart({ customerId: ayesha }, variantBySku[sku], 1);
   // Waleed Hussain's bag holds the A16 Example 2 items.
-  db().prepare("DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE customer_id = ?)").run(sarah);
-  for (const sku of ["MS-BT-501-BLK-5", "MS-CL-703-RSQ-L"]) addToCart({ customerId: sarah }, variantBySku[sku], 1);
+  await db().prepare("DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE customer_id = ?)").run(sarah);
+  for (const sku of ["MS-BT-501-BLK-5", "MS-CL-703-RSQ-L"]) await addToCart({ customerId: sarah }, variantBySku[sku], 1);
 
   // Renumber orders chronologically so MS-YYYYMMDD-NNNN matches each (back-dated) order date.
-  const all = db().prepare("SELECT id, order_number, placed_at FROM orders ORDER BY placed_at, id").all() as { id: number; order_number: string; placed_at: string }[];
+  const all = await db().prepare("SELECT id, order_number, placed_at FROM orders ORDER BY placed_at, id").all() as { id: number; order_number: string; placed_at: string }[];
   const perDay = new Map<string, number>();
   const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Karachi", year: "numeric", month: "2-digit", day: "2-digit" });
-  tx(() => {
-    for (const o of all) db().prepare("UPDATE orders SET order_number = ? WHERE id = ?").run(`MS-9${String(o.id).padStart(7, "0")}-9999`, o.id);
-    db().prepare("DELETE FROM order_number_sequence").run();
+  await tx(async () => {
+    for (const o of all) await db().prepare("UPDATE orders SET order_number = ? WHERE id = ?").run(`MS-9${String(o.id).padStart(7, "0")}-9999`, o.id);
+    await db().prepare("DELETE FROM order_number_sequence").run();
     for (const o of all) {
       const parts = fmt.formatToParts(new Date(o.placed_at));
       const d = ["year", "month", "day"].map((t) => parts.find((x) => x.type === t)!.value).join("");
       const n = (perDay.get(d) ?? 0) + 1;
       perDay.set(d, n);
       const num = `MS-${d}-${String(n).padStart(4, "0")}`;
-      db().prepare("UPDATE orders SET order_number = ? WHERE id = ?").run(num, o.id);
-      db().prepare("UPDATE stock_movements SET order_number = ? WHERE order_id = ?").run(num, o.id);
-      db().prepare("UPDATE notifications SET subject = replace(subject, ?, ?), body = replace(body, ?, ?) WHERE order_id = ?").run(o.order_number, num, o.order_number, num, o.id);
-      db().prepare("UPDATE staff_alerts SET message = replace(message, ?, ?) WHERE order_id = ?").run(o.order_number, num, o.id);
-      db().prepare("INSERT INTO order_number_sequence (order_date, last_value) VALUES (?, ?) ON CONFLICT(order_date) DO UPDATE SET last_value = excluded.last_value").run(d, n);
+      await db().prepare("UPDATE orders SET order_number = ? WHERE id = ?").run(num, o.id);
+      await db().prepare("UPDATE stock_movements SET order_number = ? WHERE order_id = ?").run(num, o.id);
+      await db().prepare("UPDATE notifications SET subject = replace(subject, ?, ?), body = replace(body, ?, ?) WHERE order_id = ?").run(o.order_number, num, o.order_number, num, o.id);
+      await db().prepare("UPDATE staff_alerts SET message = replace(message, ?, ?) WHERE order_id = ?").run(o.order_number, num, o.id);
+      await db().prepare("INSERT INTO order_number_sequence (order_date, last_value) VALUES (?, ?) ON CONFLICT(order_date) DO UPDATE SET last_value = excluded.last_value").run(d, n);
     }
   });
 
-  db().prepare("UPDATE staff_alerts SET is_read = 1 WHERE created_at < ?").run(new Date(Date.now() - 3600_000).toISOString());
-  const s = getSettings();
+  await db().prepare("UPDATE staff_alerts SET is_read = 1 WHERE created_at < ?").run(new Date(Date.now() - 3600_000).toISOString());
+  const s = await getSettings();
   console.log(`Seeded ${P.length + EXTRA_PRODUCTS.length} products, ${Object.keys(variantBySku).length} variants.`);
   console.log(`Exchange rate: ${rate ? `LIVE £1 = Rs ${(rate.rate4 / 10_000).toFixed(4)}` : `DEMONSTRATION £1 = Rs ${(s.demoRate4 / 10_000).toFixed(2)}`}`);
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  })
+  .finally(async () => (await import("@/lib/db")).closeDatabase());

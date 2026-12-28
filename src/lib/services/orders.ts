@@ -155,11 +155,11 @@ export interface OrderItemRow {
   is_returnable: number;
 }
 
-export const getOrderById = (id: number) => db().prepare("SELECT * FROM orders WHERE id = ?").get(id) as OrderRow | undefined;
-export const getOrderByNumber = (n: string) => db().prepare("SELECT * FROM orders WHERE order_number = ?").get(n) as OrderRow | undefined;
-export const orderItems = (orderId: number) => db().prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id").all(orderId) as OrderItemRow[];
-export const statusHistory = (orderId: number) =>
-  db().prepare("SELECT * FROM order_status_history WHERE order_id = ? ORDER BY created_at, id").all(orderId) as {
+export const getOrderById = async (id: number) => await db().prepare("SELECT * FROM orders WHERE id = ?").get(id) as OrderRow | undefined;
+export const getOrderByNumber = async (n: string) => await db().prepare("SELECT * FROM orders WHERE order_number = ?").get(n) as OrderRow | undefined;
+export const orderItems = async (orderId: number) => await db().prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id").all(orderId) as OrderItemRow[];
+export const statusHistory = async (orderId: number) =>
+  await db().prepare("SELECT * FROM order_status_history WHERE order_id = ? ORDER BY created_at, id").all(orderId) as {
     id: number;
     from_status: OrderStatus | null;
     to_status: OrderStatus;
@@ -168,12 +168,12 @@ export const statusHistory = (orderId: number) =>
     note: string | null;
     created_at: string;
   }[];
-export const contactAttempts = (orderId: number) =>
-  db()
+export const contactAttempts = async (orderId: number) =>
+  await db()
     .prepare("SELECT ca.*, s.full_name AS staff_name FROM contact_attempts ca JOIN staff s ON s.id = ca.staff_id WHERE order_id = ? ORDER BY contacted_at, ca.id")
     .all(orderId) as { id: number; method: string; outcome: string; notes: string | null; contacted_at: string; staff_name: string }[];
-export const orderPayments = (orderId: number) =>
-  db().prepare("SELECT * FROM payments WHERE order_id = ? ORDER BY created_at, id").all(orderId) as {
+export const orderPayments = async (orderId: number) =>
+  await db().prepare("SELECT * FROM payments WHERE order_id = ? ORDER BY created_at, id").all(orderId) as {
     id: number;
     kind: string;
     method: string;
@@ -190,28 +190,28 @@ export const orderPayments = (orderId: number) =>
   }[];
 
 /** MS-YYYYMMDD-NNNN, using the trading date in Pakistan. */
-export function nextOrderNumber(now = new Date()): string {
+export async function nextOrderNumber(now = new Date()): Promise<string> {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Karachi", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
   const get = (t: string) => parts.find((p) => p.type === t)!.value;
   const date = `${get("year")}${get("month")}${get("day")}`;
-  db().prepare("INSERT INTO order_number_sequence (order_date, last_value) VALUES (?, 1) ON CONFLICT(order_date) DO UPDATE SET last_value = last_value + 1").run(date);
-  const { last_value } = db().prepare("SELECT last_value FROM order_number_sequence WHERE order_date = ?").get(date) as { last_value: number };
+  await db().prepare("INSERT INTO order_number_sequence (order_date, last_value) VALUES (?, 1) ON CONFLICT(order_date) DO UPDATE SET last_value = order_number_sequence.last_value + 1").run(date);
+  const { last_value } = await db().prepare("SELECT last_value FROM order_number_sequence WHERE order_date = ?").get(date) as { last_value: number };
   if (last_value > 9999) throw new Error("Daily order number sequence exhausted");
   return `MS-${date}-${String(last_value).padStart(4, "0")}`;
 }
 
-function writeHistory(order: OrderRow, to: OrderStatus, actor: Actor, note?: string | null) {
+async function writeHistory(order: OrderRow, to: OrderStatus, actor: Actor, note?: string | null) {
   const at = nowIso();
-  db()
+  await db()
     .prepare("INSERT INTO order_status_history (order_id, from_status, to_status, actor_type, actor_id, actor_label, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(order.id, order.status, to, actor.type, actor.id, actor.label, note ?? null, at);
-  db().prepare("UPDATE orders SET status = ?, status_changed_at = ? WHERE id = ?").run(to, at, order.id);
+  await db().prepare("UPDATE orders SET status = ?, status_changed_at = ? WHERE id = ?").run(to, at, order.id);
 }
 
-function notifyStatus(order: OrderRow, to: OrderStatus, extra = "") {
+async function notifyStatus(order: OrderRow, to: OrderStatus, extra = "") {
   const base = CUSTOMER_MESSAGE[to];
   const tracking = to === "DISPATCHED" && order.tracking_number ? ` Courier: ${order.courier}, tracking number ${order.tracking_number}.` : "";
-  notifyCustomer({
+  await notifyCustomer({
     customerId: order.customer_id,
     orderId: order.id,
     subject: `Order ${order.order_number}: ${base}`,
@@ -231,10 +231,10 @@ export function assertTransition(order: OrderRow, to: OrderStatus, actor: Actor,
   }
 }
 
-function transition(order: OrderRow, to: OrderStatus, actor: Actor, role: StaffRole | undefined, note?: string | null, notifyExtra = "") {
+async function transition(order: OrderRow, to: OrderStatus, actor: Actor, role: StaffRole | undefined, note?: string | null, notifyExtra = "") {
   if (actor.type !== "SYSTEM") assertTransition(order, to, actor, role);
-  writeHistory(order, to, actor, note);
-  notifyStatus({ ...order, ...(getOrderById(order.id) as OrderRow) }, to, notifyExtra);
+  await writeHistory(order, to, actor, note);
+  await notifyStatus({ ...order, ...(await getOrderById(order.id) as OrderRow) }, to, notifyExtra);
 }
 
 // ---------------------------------------------------------------------------
@@ -249,7 +249,7 @@ export interface Amendment {
   addressId?: number | null;
 }
 
-export function recordContactAttempt(input: {
+export async function recordContactAttempt(input: {
   orderId: number;
   staffId: number;
   role: StaffRole;
@@ -259,44 +259,44 @@ export function recordContactAttempt(input: {
   notes?: string;
   amendment?: Amendment;
 }) {
-  return tx(() => {
-    const order = getOrderById(input.orderId);
+  return await tx(async () => {
+    const order = await getOrderById(input.orderId);
     if (!order) throw new BusinessError("Order not found.");
     if (order.status !== "AWAITING_CONFIRMATION") throw new BusinessError("Only orders awaiting confirmation can be confirmed.");
     if (input.role !== "ADMIN" && input.role !== "ORDER_HANDLER") throw new BusinessError("Only Order Handlers can record confirmation outcomes.", "FORBIDDEN");
-    const s = getSettings();
+    const s = await getSettings();
     if (order.payment_method !== "CARD" && input.method !== "PHONE")
       throw new BusinessError("Cash-on-delivery and bank-transfer orders must be confirmed by phone.", "PHONE_REQUIRED");
     if (order.contact_attempts >= s.maxContactAttempts)
       throw new BusinessError(`The maximum of ${s.maxContactAttempts} contact attempts has been reached. The order will be cancelled automatically at its deadline, or you may cancel it now.`);
 
-    db()
+    await db()
       .prepare("INSERT INTO contact_attempts (order_id, staff_id, method, outcome, notes, contacted_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(order.id, input.staffId, input.method, input.outcome, input.notes?.trim() || null, nowIso());
-    db().prepare("UPDATE orders SET contact_attempts = contact_attempts + 1 WHERE id = ?").run(order.id);
+    await db().prepare("UPDATE orders SET contact_attempts = contact_attempts + 1 WHERE id = ?").run(order.id);
 
     switch (input.outcome) {
       case "NO_RESPONSE":
         return { status: order.status };
       case "CANCELLED_BY_CUSTOMER":
-        cancelInsideTx(order, input.actor, input.role, `Cancelled by the customer during confirmation call${input.notes ? `: ${input.notes}` : ""}`);
+        await cancelInsideTx(order, input.actor, input.role, `Cancelled by the customer during confirmation call${input.notes ? `: ${input.notes}` : ""}`);
         return { status: "CANCELLED" };
       case "AMENDED":
         if (!input.amendment) throw new BusinessError("Record the amendment (quantities or address).");
-        amendInsideTx(order, input.amendment, input.actor);
-        confirmInsideTx(getOrderById(order.id)!, input.actor, input.role, "Confirmed with amendments");
+        await amendInsideTx(order, input.amendment, input.actor);
+        await confirmInsideTx((await getOrderById(order.id))!, input.actor, input.role, "Confirmed with amendments");
         return { status: "CONFIRMED" };
       case "CONFIRMED":
-        confirmInsideTx(order, input.actor, input.role, input.notes);
+        await confirmInsideTx(order, input.actor, input.role, input.notes);
         return { status: "CONFIRMED" };
     }
   });
 }
 
-function confirmInsideTx(order: OrderRow, actor: Actor, role: StaffRole, note?: string | null) {
+async function confirmInsideTx(order: OrderRow, actor: Actor, role: StaffRole, note?: string | null) {
   assertTransition(order, "CONFIRMED", actor, role);
-  for (const it of orderItems(order.id).filter((i) => i.quantity > 0)) {
-    applyMovement({
+  for (const it of (await orderItems(order.id)).filter((i) => i.quantity > 0)) {
+    await applyMovement({
       variantId: it.variant_id,
       type: "ORDER_CONFIRMED",
       onHandChange: -it.quantity,
@@ -307,13 +307,13 @@ function confirmInsideTx(order: OrderRow, actor: Actor, role: StaffRole, note?: 
       actor,
     });
   }
-  db().prepare("UPDATE orders SET confirmed_at = ? WHERE id = ?").run(nowIso(), order.id);
-  transition(order, "CONFIRMED", actor, role, note ?? "Confirmed with the customer");
+  await db().prepare("UPDATE orders SET confirmed_at = ? WHERE id = ?").run(nowIso(), order.id);
+  await transition(order, "CONFIRMED", actor, role, note ?? "Confirmed with the customer");
 }
 
 /** Reduce quantities / remove items / change address, then re-price everything (A10). */
-function amendInsideTx(order: OrderRow, amendment: Amendment, actor: Actor) {
-  const items = orderItems(order.id);
+async function amendInsideTx(order: OrderRow, amendment: Amendment, actor: Actor) {
+  const items = await orderItems(order.id);
   let changed = false;
   for (const change of amendment.quantities) {
     const item = items.find((i) => i.id === change.orderItemId);
@@ -322,7 +322,7 @@ function amendInsideTx(order: OrderRow, amendment: Amendment, actor: Actor) {
     if (change.quantity > item.quantity) throw new BusinessError("During confirmation quantities can only be reduced, not increased.");
     if (change.quantity === item.quantity) continue;
     const released = item.quantity - change.quantity;
-    applyMovement({
+    await applyMovement({
       variantId: item.variant_id,
       type: "ORDER_AMENDED",
       onHandChange: 0,
@@ -332,27 +332,27 @@ function amendInsideTx(order: OrderRow, amendment: Amendment, actor: Actor) {
       orderNumber: order.order_number,
       actor,
     });
-    db().prepare("UPDATE order_items SET quantity = ? WHERE id = ?").run(change.quantity, item.id);
+    await db().prepare("UPDATE order_items SET quantity = ? WHERE id = ?").run(change.quantity, item.id);
     changed = true;
   }
   if (amendment.addressId) {
-    const addr = getAddress(order.customer_id, amendment.addressId);
+    const addr = await getAddress(order.customer_id, amendment.addressId);
     if (!addr) throw new BusinessError("Choose one of the customer's saved addresses.");
     if (addr.country !== order.country) throw new BusinessError("The new delivery address must be in the same country, because the order currency is fixed.");
-    db()
+    await db()
       .prepare("UPDATE orders SET recipient_name=?, mobile=?, line1=?, line2=?, city=?, province=?, postcode=? WHERE id = ?")
       .run(addr.recipient_name, addr.mobile, addr.line1, addr.line2, addr.city, addr.province, addr.postcode, order.id);
     changed = true;
   }
   if (!changed) throw new BusinessError("No amendment was made – record the outcome as Confirmed instead.");
-  const remaining = orderItems(order.id).filter((i) => i.quantity > 0);
+  const remaining = (await orderItems(order.id)).filter((i) => i.quantity > 0);
   if (remaining.length === 0) throw new BusinessError("Every item was removed – record the outcome as Cancelled by customer instead.");
-  repriceOrder(order, actor);
+  await repriceOrder(order, actor);
 }
 
-function repriceOrder(order: OrderRow, actor: Actor) {
-  const s = getSettings();
-  const items = orderItems(order.id);
+async function repriceOrder(order: OrderRow, actor: Actor) {
+  const s = await getSettings();
+  const items = await orderItems(order.id);
   const live = items.filter((i) => i.quantity > 0);
   const lines: PricingLineInput[] = live.map((i) => ({
     key: i.id,
@@ -363,7 +363,7 @@ function repriceOrder(order: OrderRow, actor: Actor) {
   }));
   let promo = null as null | { code: string; type: "PERCENT" | "FIXED"; value: number; minSpendPkr: number | null };
   if (order.promo_code_id) {
-    const p = db().prepare("SELECT code, discount_type, value, min_spend_pkr_minor FROM promo_codes WHERE id = ?").get(order.promo_code_id) as
+    const p = await db().prepare("SELECT code, discount_type, value, min_spend_pkr_minor FROM promo_codes WHERE id = ?").get(order.promo_code_id) as
       | { code: string; discount_type: "PERCENT" | "FIXED"; value: number; min_spend_pkr_minor: number | null }
       | undefined;
     if (p) promo = { code: p.code, type: p.discount_type, value: p.value, minSpendPkr: p.min_spend_pkr_minor };
@@ -377,11 +377,11 @@ function repriceOrder(order: OrderRow, actor: Actor) {
     paymentMethod: order.payment_method,
     settings: { ...s, gbpMarginBp: order.margin_bp ?? s.gbpMarginBp },
   });
-  for (const l of q.lines) db().prepare("UPDATE order_items SET line_total = ?, line_discount = ? WHERE id = ?").run(l.lineTotal, l.lineDiscount, l.key);
-  for (const i of items.filter((x) => x.quantity === 0)) db().prepare("UPDATE order_items SET line_total = 0, line_discount = 0 WHERE id = ?").run(i.id);
+  for (const l of q.lines) await db().prepare("UPDATE order_items SET line_total = ?, line_discount = ? WHERE id = ?").run(l.lineTotal, l.lineDiscount, l.key);
+  for (const i of items.filter((x) => x.quantity === 0)) await db().prepare("UPDATE order_items SET line_total = 0, line_discount = 0 WHERE id = ?").run(i.id);
 
   const pkrEquiv = order.currency === "GBP" && order.exchange_rate4 ? gbpToPkr(q.goodsTotal, order.exchange_rate4) : q.goodsTotal;
-  db()
+  await db()
     .prepare(
       `UPDATE orders SET full_price_total=?, sale_total=?, bundle_discount=?, loyalty_discount=?, promo_discount=?, discount_cap_applied=?,
               goods_total=?, delivery_fee=?, cod_fee=?, order_total=?, tax_included=?, goods_total_pkr_equiv=? WHERE id = ?`,
@@ -390,13 +390,13 @@ function repriceOrder(order: OrderRow, actor: Actor) {
 
   const difference = order.order_total - q.orderTotal;
   if (difference > 0 && order.payment_method === "CARD" && order.payment_status === "PAID") {
-    refundCard(order.id, difference, order.currency, actor.label);
-    db().prepare("UPDATE orders SET payment_status = 'PARTIALLY_REFUNDED' WHERE id = ?").run(order.id);
+    await refundCard(order.id, difference, order.currency, actor.label);
+    await db().prepare("UPDATE orders SET payment_status = 'PARTIALLY_REFUNDED' WHERE id = ?").run(order.id);
   }
-  db()
+  await db()
     .prepare("INSERT INTO order_status_history (order_id, from_status, to_status, actor_type, actor_id, actor_label, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(order.id, order.status, order.status, actor.type, actor.id, actor.label, `Order amended and re-priced: total ${formatMoney(order.order_total, order.currency)} → ${formatMoney(q.orderTotal, order.currency)}${q.promoMessage ? ` (${q.promoMessage})` : ""}`, nowIso());
-  notifyCustomer({
+  await notifyCustomer({
     customerId: order.customer_id,
     orderId: order.id,
     subject: `Order ${order.order_number} has been amended`,
@@ -409,15 +409,15 @@ function repriceOrder(order: OrderRow, actor: Actor) {
 // Cancellation (customer, staff or system)
 // ---------------------------------------------------------------------------
 
-function cancelInsideTx(order: OrderRow, actor: Actor, role: StaffRole | undefined, reason: string) {
+async function cancelInsideTx(order: OrderRow, actor: Actor, role: StaffRole | undefined, reason: string) {
   if (actor.type === "STAFF") assertTransition(order, "CANCELLED", actor, role);
   if (actor.type === "CUSTOMER" && !["AWAITING_CONFIRMATION", "CONFIRMED"].includes(order.status))
     throw new BusinessError("This order is already being prepared, so it can no longer be cancelled online. Please contact Metro Shoes customer care.", "TOO_LATE");
   if (!TRANSITIONS[order.status].CANCELLED) throw new BusinessError(`An order that is "${STATUS_LABEL[order.status]}" cannot be cancelled.`);
 
   const confirmed = order.status !== "AWAITING_CONFIRMATION";
-  for (const it of orderItems(order.id).filter((i) => i.quantity > 0)) {
-    applyMovement(
+  for (const it of (await orderItems(order.id)).filter((i) => i.quantity > 0)) {
+    await applyMovement(
       confirmed
         ? {
             variantId: it.variant_id,
@@ -443,32 +443,32 @@ function cancelInsideTx(order: OrderRow, actor: Actor, role: StaffRole | undefin
   }
   let refundNote = "";
   if (order.payment_status === "PAID" || order.payment_status === "PARTIALLY_REFUNDED") {
-    const paid = netPaid(order.id);
+    const paid = await netPaid(order.id);
     if (paid > 0) {
-      if (order.payment_method === "CARD") refundCard(order.id, paid, order.currency, actor.label);
-      else recordPayment({ orderId: order.id, kind: "REFUND", method: order.payment_method, amount: paid, currency: order.currency, recordedBy: actor.label });
+      if (order.payment_method === "CARD") await refundCard(order.id, paid, order.currency, actor.label);
+      else await recordPayment({ orderId: order.id, kind: "REFUND", method: order.payment_method, amount: paid, currency: order.currency, recordedBy: actor.label });
       refundNote = ` A full refund of ${formatMoney(paid, order.currency)} has been issued to your original payment method.`;
     }
-    db().prepare("UPDATE orders SET payment_status = 'REFUNDED' WHERE id = ?").run(order.id);
+    await db().prepare("UPDATE orders SET payment_status = 'REFUNDED' WHERE id = ?").run(order.id);
   } else {
-    db().prepare("UPDATE orders SET payment_status = 'VOID' WHERE id = ?").run(order.id);
+    await db().prepare("UPDATE orders SET payment_status = 'VOID' WHERE id = ?").run(order.id);
   }
-  db().prepare("UPDATE orders SET cancel_reason = ? WHERE id = ?").run(reason, order.id);
-  db().prepare("UPDATE promo_redemptions SET voided_at = ? WHERE order_id = ? AND voided_at IS NULL").run(nowIso(), order.id);
-  transition(order, "CANCELLED", actor, role, reason, refundNote.trim());
+  await db().prepare("UPDATE orders SET cancel_reason = ? WHERE id = ?").run(reason, order.id);
+  await db().prepare("UPDATE promo_redemptions SET voided_at = ? WHERE order_id = ? AND voided_at IS NULL").run(nowIso(), order.id);
+  await transition(order, "CANCELLED", actor, role, reason, refundNote.trim());
 }
 
-export function netPaid(orderId: number): number {
-  const rows = db().prepare("SELECT kind, amount FROM payments WHERE order_id = ? AND status = 'SUCCEEDED'").all(orderId) as { kind: string; amount: number }[];
+export async function netPaid(orderId: number): Promise<number> {
+  const rows = await db().prepare("SELECT kind, amount FROM payments WHERE order_id = ? AND status = 'SUCCEEDED'").all(orderId) as { kind: string; amount: number }[];
   return rows.reduce((s, r) => (["CHARGE", "COD_COLLECTION", "BANK_TRANSFER_RECEIVED"].includes(r.kind) ? s + r.amount : r.kind === "REFUND" ? s - r.amount : s), 0);
 }
 
-export function cancelOrder(orderId: number, actor: Actor, reason: string, role?: StaffRole) {
-  return tx(() => {
-    const order = getOrderById(orderId);
+export async function cancelOrder(orderId: number, actor: Actor, reason: string, role?: StaffRole) {
+  return await tx(async () => {
+    const order = await getOrderById(orderId);
     if (!order) throw new BusinessError("Order not found.");
     if (actor.type === "CUSTOMER" && order.customer_id !== actor.id) throw new BusinessError("Order not found.");
-    cancelInsideTx(order, actor, role, reason);
+    await cancelInsideTx(order, actor, role, reason);
   });
 }
 
@@ -476,15 +476,15 @@ export function cancelOrder(orderId: number, actor: Actor, reason: string, role?
 // A11 – processing stages
 // ---------------------------------------------------------------------------
 
-export function markBankTransferReceived(orderId: number, actor: Actor, reference: string) {
-  return tx(() => {
-    const order = getOrderById(orderId);
+export async function markBankTransferReceived(orderId: number, actor: Actor, reference: string) {
+  return await tx(async () => {
+    const order = await getOrderById(orderId);
     if (!order || order.payment_method !== "BANK_TRANSFER") throw new BusinessError("Not a bank-transfer order.");
     if (order.payment_status === "PAID") throw new BusinessError("Payment has already been recorded.");
     if (order.status === "CANCELLED") throw new BusinessError("This order has been cancelled.");
-    recordPayment({ orderId, kind: "BANK_TRANSFER_RECEIVED", method: "BANK_TRANSFER", amount: order.order_total, currency: order.currency, reference: reference || null, recordedBy: actor.label, simulated: false });
-    db().prepare("UPDATE orders SET payment_status = 'PAID' WHERE id = ?").run(orderId);
-    notifyCustomer({
+    await recordPayment({ orderId, kind: "BANK_TRANSFER_RECEIVED", method: "BANK_TRANSFER", amount: order.order_total, currency: order.currency, reference: reference || null, recordedBy: actor.label, simulated: false });
+    await db().prepare("UPDATE orders SET payment_status = 'PAID' WHERE id = ?").run(orderId);
+    await notifyCustomer({
       customerId: order.customer_id,
       orderId,
       subject: `Payment received for ${order.order_number}`,
@@ -494,81 +494,81 @@ export function markBankTransferReceived(orderId: number, actor: Actor, referenc
   });
 }
 
-export function startPicking(orderId: number, actor: Actor, role: StaffRole) {
-  return tx(() => {
-    const order = getOrderById(orderId);
+export async function startPicking(orderId: number, actor: Actor, role: StaffRole) {
+  return await tx(async () => {
+    const order = await getOrderById(orderId);
     if (!order) throw new BusinessError("Order not found.");
     if (order.payment_method === "BANK_TRANSFER" && order.payment_status !== "PAID")
       throw new BusinessError("Bank-transfer orders cannot be picked until payment has been received.");
-    transition(order, "PICKING_PACKING", actor, role, "Pick list started; invoice and packing slip to be printed");
+    await transition(order, "PICKING_PACKING", actor, role, "Pick list started; invoice and packing slip to be printed");
   });
 }
 
-export function setItemPicked(orderId: number, orderItemId: number, picked: boolean, role: StaffRole) {
+export async function setItemPicked(orderId: number, orderItemId: number, picked: boolean, role: StaffRole) {
   if (role !== "ADMIN" && role !== "WAREHOUSE") throw new BusinessError("Only warehouse staff can tick items on the pick list.", "FORBIDDEN");
-  const order = getOrderById(orderId);
+  const order = await getOrderById(orderId);
   if (!order || order.status !== "PICKING_PACKING") throw new BusinessError("Items can only be ticked while the order is being picked and packed.");
-  db().prepare("UPDATE order_items SET picked = ? WHERE id = ? AND order_id = ?").run(picked ? 1 : 0, orderItemId, orderId);
+  await db().prepare("UPDATE order_items SET picked = ? WHERE id = ? AND order_id = ?").run(picked ? 1 : 0, orderItemId, orderId);
 }
 
-export function dispatchOrder(orderId: number, courier: string, trackingNumber: string, actor: Actor, role: StaffRole) {
-  return tx(() => {
-    const order = getOrderById(orderId);
+export async function dispatchOrder(orderId: number, courier: string, trackingNumber: string, actor: Actor, role: StaffRole) {
+  return await tx(async () => {
+    const order = await getOrderById(orderId);
     if (!order) throw new BusinessError("Order not found.");
     if (courier.trim().length < 2 || trackingNumber.trim().length < 4) throw new BusinessError("Record the courier name and tracking number.");
-    const unpicked = orderItems(orderId).filter((i) => i.quantity > 0 && !i.picked);
+    const unpicked = (await orderItems(orderId)).filter((i) => i.quantity > 0 && !i.picked);
     if (order.status === "PICKING_PACKING" && unpicked.length) throw new BusinessError(`Tick every item on the pick list first (${unpicked.length} not yet picked).`);
     assertTransition(order, "DISPATCHED", actor, role);
-    db().prepare("UPDATE orders SET courier = ?, tracking_number = ? WHERE id = ?").run(courier.trim(), trackingNumber.trim(), orderId);
-    transition(getOrderById(orderId)!, "DISPATCHED", actor, role, `${courier.trim()} – ${trackingNumber.trim()}`);
+    await db().prepare("UPDATE orders SET courier = ?, tracking_number = ? WHERE id = ?").run(courier.trim(), trackingNumber.trim(), orderId);
+    await transition((await getOrderById(orderId))!, "DISPATCHED", actor, role, `${courier.trim()} – ${trackingNumber.trim()}`);
   });
 }
 
-export function markOutForDelivery(orderId: number, actor: Actor, role: StaffRole) {
-  return tx(() => {
-    const order = getOrderById(orderId);
+export async function markOutForDelivery(orderId: number, actor: Actor, role: StaffRole) {
+  return await tx(async () => {
+    const order = await getOrderById(orderId);
     if (!order) throw new BusinessError("Order not found.");
-    if (order.status === "NOT_DELIVERED" && order.failed_deliveries > getSettings().maxFurtherDeliveryAttempts)
+    if (order.status === "NOT_DELIVERED" && order.failed_deliveries > (await getSettings()).maxFurtherDeliveryAttempts)
       throw new BusinessError("All further delivery attempts have been used. Mark the parcel as Returned to sender.");
-    transition(order, "OUT_FOR_DELIVERY", actor, role, order.status === "NOT_DELIVERED" ? `Re-attempt ${order.failed_deliveries + 1}` : null);
+    await transition(order, "OUT_FOR_DELIVERY", actor, role, order.status === "NOT_DELIVERED" ? `Re-attempt ${order.failed_deliveries + 1}` : null);
   });
 }
 
-export function markDelivered(orderId: number, actor: Actor, role: StaffRole, cashCollected?: number | null) {
-  return tx(() => {
-    const order = getOrderById(orderId);
+export async function markDelivered(orderId: number, actor: Actor, role: StaffRole, cashCollected?: number | null) {
+  return await tx(async () => {
+    const order = await getOrderById(orderId);
     if (!order) throw new BusinessError("Order not found.");
     assertTransition(order, "DELIVERED", actor, role);
     if (order.payment_method === "COD") {
       if (cashCollected == null || !Number.isInteger(cashCollected)) throw new BusinessError("Record the cash collected on delivery.");
       if (cashCollected !== order.order_total) throw new BusinessError(`Cash collected must equal the order total of ${formatMoney(order.order_total, order.currency)}.`);
-      recordPayment({ orderId, kind: "COD_COLLECTION", method: "COD", amount: cashCollected, currency: order.currency, recordedBy: actor.label, simulated: false });
-      db().prepare("UPDATE orders SET cash_collected = ?, payment_status = 'PAID' WHERE id = ?").run(cashCollected, orderId);
+      await recordPayment({ orderId, kind: "COD_COLLECTION", method: "COD", amount: cashCollected, currency: order.currency, recordedBy: actor.label, simulated: false });
+      await db().prepare("UPDATE orders SET cash_collected = ?, payment_status = 'PAID' WHERE id = ?").run(cashCollected, orderId);
     }
-    db().prepare("UPDATE orders SET delivered_at = ? WHERE id = ?").run(nowIso(), orderId);
-    transition(getOrderById(orderId)!, "DELIVERED", actor, role, cashCollected != null ? `Cash collected ${formatMoney(cashCollected, order.currency)}` : null, `Your ${getSettings().returnWindowDays}-day return window starts today.`);
+    await db().prepare("UPDATE orders SET delivered_at = ? WHERE id = ?").run(nowIso(), orderId);
+    await transition((await getOrderById(orderId))!, "DELIVERED", actor, role, cashCollected != null ? `Cash collected ${formatMoney(cashCollected, order.currency)}` : null, `Your ${(await getSettings()).returnWindowDays}-day return window starts today.`);
   });
 }
 
-export function markNotDelivered(orderId: number, reason: string, actor: Actor, role: StaffRole) {
+export async function markNotDelivered(orderId: number, reason: string, actor: Actor, role: StaffRole) {
   if (reason.trim().length < 3) throw new BusinessError("Record the reason the delivery failed.");
-  return tx(() => {
-    const order = getOrderById(orderId);
+  return await tx(async () => {
+    const order = await getOrderById(orderId);
     if (!order) throw new BusinessError("Order not found.");
     assertTransition(order, "NOT_DELIVERED", actor, role);
-    db().prepare("UPDATE orders SET failed_deliveries = failed_deliveries + 1 WHERE id = ?").run(orderId);
-    const left = getSettings().maxFurtherDeliveryAttempts - order.failed_deliveries;
-    transition(getOrderById(orderId)!, "NOT_DELIVERED", actor, role, reason.trim(), left > 0 ? `Reason: ${reason.trim()}. We will try again.` : `Reason: ${reason.trim()}.`);
+    await db().prepare("UPDATE orders SET failed_deliveries = failed_deliveries + 1 WHERE id = ?").run(orderId);
+    const left = (await getSettings()).maxFurtherDeliveryAttempts - order.failed_deliveries;
+    await transition((await getOrderById(orderId))!, "NOT_DELIVERED", actor, role, reason.trim(), left > 0 ? `Reason: ${reason.trim()}. We will try again.` : `Reason: ${reason.trim()}.`);
   });
 }
 
-export function returnToSender(orderId: number, actor: Actor, role: StaffRole) {
-  return tx(() => {
-    const order = getOrderById(orderId);
+export async function returnToSender(orderId: number, actor: Actor, role: StaffRole) {
+  return await tx(async () => {
+    const order = await getOrderById(orderId);
     if (!order) throw new BusinessError("Order not found.");
     assertTransition(order, "RETURNED_TO_SENDER", actor, role);
-    for (const it of orderItems(orderId).filter((i) => i.quantity > 0)) {
-      applyMovement({
+    for (const it of (await orderItems(orderId)).filter((i) => i.quantity > 0)) {
+      await applyMovement({
         variantId: it.variant_id,
         type: "RETURNED_TO_SENDER",
         onHandChange: it.quantity,
@@ -580,14 +580,14 @@ export function returnToSender(orderId: number, actor: Actor, role: StaffRole) {
       });
     }
     let note = "";
-    const paid = netPaid(orderId);
+    const paid = await netPaid(orderId);
     if (paid > 0) {
-      if (order.payment_method === "CARD") refundCard(orderId, paid, order.currency, actor.label);
-      else recordPayment({ orderId, kind: "REFUND", method: order.payment_method, amount: paid, currency: order.currency, recordedBy: actor.label });
-      db().prepare("UPDATE orders SET payment_status = 'REFUNDED' WHERE id = ?").run(orderId);
+      if (order.payment_method === "CARD") await refundCard(orderId, paid, order.currency, actor.label);
+      else await recordPayment({ orderId, kind: "REFUND", method: order.payment_method, amount: paid, currency: order.currency, recordedBy: actor.label });
+      await db().prepare("UPDATE orders SET payment_status = 'REFUNDED' WHERE id = ?").run(orderId);
       note = `A refund of ${formatMoney(paid, order.currency)} has been issued.`;
-    } else db().prepare("UPDATE orders SET payment_status = 'VOID' WHERE id = ?").run(orderId);
-    transition(order, "RETURNED_TO_SENDER", actor, role, "Stock restored", note);
+    } else await db().prepare("UPDATE orders SET payment_status = 'VOID' WHERE id = ?").run(orderId);
+    await transition(order, "RETURNED_TO_SENDER", actor, role, "Stock restored", note);
   });
 }
 
@@ -595,7 +595,7 @@ export function returnToSender(orderId: number, actor: Actor, role: StaffRole) {
 // Listing
 // ---------------------------------------------------------------------------
 
-export function listOrders(filters: { status?: string; q?: string; customerId?: number; limit?: number } = {}) {
+export async function listOrders(filters: { status?: string; q?: string; customerId?: number; limit?: number } = {}) {
   const where: string[] = [];
   const params: unknown[] = [];
   if (filters.status) {
@@ -607,10 +607,10 @@ export function listOrders(filters: { status?: string; q?: string; customerId?: 
     params.push(filters.customerId);
   }
   if (filters.q) {
-    where.push("(o.order_number LIKE ? OR c.full_name LIKE ? OR c.email LIKE ?)");
+    where.push("(o.order_number ILIKE ? OR c.full_name ILIKE ? OR c.email ILIKE ?)");
     params.push(`%${filters.q}%`, `%${filters.q}%`, `%${filters.q}%`);
   }
-  return db()
+  return await db()
     .prepare(
       `SELECT o.*, c.full_name AS customer_name, c.email AS customer_email,
               (SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id = o.id) AS units
@@ -625,8 +625,8 @@ export function nextStepsFor(order: OrderRow): OrderStatus[] {
   return Object.keys(TRANSITIONS[order.status] ?? {}) as OrderStatus[];
 }
 
-export function staffAlertNewOrder(order: { id: number; order_number: string; order_total: number; currency: Currency; payment_method: string }) {
-  staffAlert("NEW_ORDER", `New order ${order.order_number} – ${formatMoney(order.order_total, order.currency)} (${order.payment_method.replace("_", " ").toLowerCase()}) awaiting confirmation.`, {
+export async function staffAlertNewOrder(order: { id: number; order_number: string; order_total: number; currency: Currency; payment_method: string }) {
+  await staffAlert("NEW_ORDER", `New order ${order.order_number} – ${formatMoney(order.order_total, order.currency)} (${order.payment_method.replace("_", " ").toLowerCase()}) awaiting confirmation.`, {
     orderId: order.id,
   });
 }

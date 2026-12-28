@@ -10,14 +10,14 @@ import { db, nowIso, storageDir } from "@/lib/db";
  * so it can be inspected exactly as it would have been sent.
  */
 
-export function notifyCustomer(params: {
+export async function notifyCustomer(params: {
   customerId: number;
   subject: string;
   email: string;
   sms?: string;
   orderId?: number | null;
 }) {
-  const customer = db().prepare("SELECT email, mobile, full_name FROM customers WHERE id = ?").get(params.customerId) as
+  const customer = await db().prepare("SELECT email, mobile, full_name FROM customers WHERE id = ?").get(params.customerId) as
     | { email: string; mobile: string; full_name: string }
     | undefined;
   if (!customer) return;
@@ -27,8 +27,8 @@ export function notifyCustomer(params: {
   );
   const at = nowIso();
   const emailBody = `Dear ${customer.full_name},\n\n${params.email}\n\nWith warm regards,\nMetro Shoes`;
-  insert.run(params.customerId, "EMAIL", customer.email, params.subject, emailBody, params.orderId ?? null, at);
-  if (params.sms) insert.run(params.customerId, "SMS", customer.mobile, params.subject, `Metro Shoes: ${params.sms}`, params.orderId ?? null, at);
+  await insert.run(params.customerId, "EMAIL", customer.email, params.subject, emailBody, params.orderId ?? null, at);
+  if (params.sms) await insert.run(params.customerId, "SMS", customer.mobile, params.subject, `Metro Shoes: ${params.sms}`, params.orderId ?? null, at);
   try {
     const dir = storageDir("outbox");
     const stamp = at.replace(/[:.]/g, "-");
@@ -44,8 +44,8 @@ export function notifyCustomer(params: {
 
 export type AlertType = "NEW_ORDER" | "LOW_STOCK" | "AUTO_CANCELLED" | "PAYMENT" | "RETURN" | "SYSTEM_ERROR";
 
-export function staffAlert(type: AlertType, message: string, refs: { orderId?: number | null; variantId?: number | null } = {}) {
-  db()
+export async function staffAlert(type: AlertType, message: string, refs: { orderId?: number | null; variantId?: number | null } = {}) {
+  await db()
     .prepare("INSERT INTO staff_alerts (type, message, order_id, variant_id, created_at) VALUES (?, ?, ?, ?, ?)")
     .run(type, message, refs.orderId ?? null, refs.variantId ?? null, nowIso());
 }

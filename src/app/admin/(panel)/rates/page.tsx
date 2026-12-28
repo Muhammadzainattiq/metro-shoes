@@ -10,9 +10,9 @@ export const metadata = { title: "Exchange rates" };
 export default async function RatesAdmin({ searchParams }: { searchParams: SP }) {
   await requireStaff(["ADMIN"]);
   const sp = await searchParams;
-  const s = getSettings();
+  const s = await getSettings();
   const active = await getActiveRate();
-  const history = rateHistory(40);
+  const history = await rateHistory(40);
   return (
     <div className="max-w-5xl">
       <PageHead title="Exchange rates" sub={<>GBP price = (PKR ÷ rate) × {s.gbpMarginBp / 10000}, rounded half-up · refreshed every {s.rateRefreshHours} h · stored rates usable for {s.rateMaxAgeHours} h · locked {s.rateLockMinutes} min at checkout</>} />

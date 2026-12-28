@@ -28,11 +28,11 @@ export async function addToBagAction(_prev: FormState, formData: FormData): Prom
   const identity = await writeCartIdentity();
   return guard(
     "storefront.addToBag",
-    () => {
+    async () => {
       const variantId = formInt(formData, "variantId");
       if (!Number.isFinite(variantId)) return { ok: false, error: "Please choose a colour and size." };
       const qty = Math.max(1, formInt(formData, "quantity") || 1);
-      const { message } = addToCart(identity, variantId, qty);
+      const { message } = await addToCart(identity, variantId, qty);
       refresh();
       return { ok: true, message };
     },
@@ -42,8 +42,8 @@ export async function addToBagAction(_prev: FormState, formData: FormData): Prom
 
 export async function updateBagAction(formData: FormData) {
   const identity = await readCartIdentity();
-  await guard("storefront.updateBag", () => {
-    updateQuantity(identity, formInt(formData, "itemId"), formInt(formData, "quantity"));
+  await guard("storefront.updateBag", async () => {
+    await updateQuantity(identity, formInt(formData, "itemId"), formInt(formData, "quantity"));
     return { ok: true };
   }, { cart: identity });
   refresh();
@@ -51,8 +51,8 @@ export async function updateBagAction(formData: FormData) {
 
 export async function removeBagAction(formData: FormData) {
   const identity = await readCartIdentity();
-  await guard("storefront.removeBag", () => {
-    removeItem(identity, formInt(formData, "itemId"));
+  await guard("storefront.removeBag", async () => {
+    await removeItem(identity, formInt(formData, "itemId"));
     return { ok: true };
   }, { cart: identity });
   refresh();
@@ -62,7 +62,7 @@ export async function removeBagAction(formData: FormData) {
 export async function restoreBagAction(items: { variantId: number; quantity: number }[]): Promise<{ restored: number; skipped: number }> {
   const identity = await writeCartIdentity();
   const clean = (Array.isArray(items) ? items : []).slice(0, 50).map((i) => ({ variantId: Number(i.variantId), quantity: Number(i.quantity) })).filter((i) => Number.isInteger(i.variantId) && Number.isInteger(i.quantity) && i.quantity > 0);
-  const result = restoreCartItems(identity, clean);
+  const result = await restoreCartItems(identity, clean);
   refresh();
   return result;
 }
@@ -74,7 +74,7 @@ export async function toggleWishlistAction(formData: FormData) {
   const customer = await getCustomer();
   const productId = formInt(formData, "productId");
   if (!customer) redirect(`/login?next=${encodeURIComponent(safeNext(formString(formData, "back"), "/wishlist"))}`);
-  if (Number.isFinite(productId)) toggleWishlist(customer.id, productId);
+  if (Number.isFinite(productId)) await toggleWishlist(customer.id, productId);
   refresh();
 }
 
@@ -82,10 +82,10 @@ export async function toggleWishlistAction(formData: FormData) {
 // Newsletter
 // ---------------------------------------------------------------------------
 export async function newsletterAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  return guard("storefront.newsletter", () => {
+  return guard("storefront.newsletter", async () => {
     const parsed = emailSchema.safeParse(formString(formData, "email"));
     if (!parsed.success) return { ok: false, error: "Enter a valid email address." };
-    db().prepare("INSERT INTO newsletter_subscribers (email, region, created_at) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING").run(parsed.data, formString(formData, "region") || null, nowIso());
+    await db().prepare("INSERT INTO newsletter_subscribers (email, region, created_at) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING").run(parsed.data, formString(formData, "region") || null, nowIso());
     return { ok: true, message: "Thank you — you are on the list for new arrivals and private previews." };
   });
 }
@@ -98,10 +98,10 @@ async function startCustomerSession(customerId: number) {
   const guest = jar.get(GUEST_CART_COOKIE)?.value;
   await createSession("customer", customerId);
   if (guest) {
-    mergeGuestCart(guest, customerId); // A2: guest bag merges into the account bag
+    await mergeGuestCart(guest, customerId); // A2: guest bag merges into the account bag
     jar.delete(GUEST_CART_COOKIE);
   }
-  const region = (db().prepare("SELECT region FROM customers WHERE id = ?").get(customerId) as { region: string }).region;
+  const region = (await db().prepare("SELECT region FROM customers WHERE id = ?").get(customerId) as { region: string }).region;
   jar.set(REGION_COOKIE, region, { path: "/", sameSite: "lax", maxAge: 60 * 60 * 24 * 365 });
 }
 
@@ -141,10 +141,10 @@ export async function logoutAction() {
 }
 
 export async function forgotPasswordAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  return guard("storefront.forgotPassword", () => {
+  return guard("storefront.forgotPassword", async () => {
     const parsed = emailSchema.safeParse(formString(formData, "email"));
     if (!parsed.success) return { ok: false, error: "Enter a valid email address." };
-    requestPasswordReset(parsed.data);
+    await requestPasswordReset(parsed.data);
     return { ok: true, message: "If an account exists for that address, we have emailed a reset link. It expires in 30 minutes." };
   });
 }

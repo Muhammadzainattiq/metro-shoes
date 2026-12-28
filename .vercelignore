@@ -1,0 +1,5 @@
+storage
+brief
+*.docx
+.env*
+supabase/.temp

@@ -9,7 +9,7 @@ export const metadata = { title: "Wishlist" };
 export default async function WishlistPage() {
   const c = await requireCustomer("/wishlist");
   const ctx = await getShopContext();
-  const products = wishlistProducts(c.id);
+  const products = await wishlistProducts(c.id);
   return (
     <section className="container-lux py-14">
       <p className="eyebrow">Saved for Later</p>

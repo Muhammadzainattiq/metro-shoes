@@ -19,10 +19,10 @@ const FEATURE: Record<string, { title: string; text: string; image: string; href
 };
 
 export async function Header() {
-  const [tree, customer, ctx, identity] = await Promise.all([categoryTree(), getCustomer(), getShopContext(), readCartIdentity()]);
-  const count = cartCount(identity);
-  const wish = wishlistIds(customer?.id).length;
-  const s = getSettings();
+  const [tree, customer, ctx, identity] = await Promise.all([await categoryTree(), getCustomer(), getShopContext(), readCartIdentity()]);
+  const count = await cartCount(identity);
+  const wish = (await wishlistIds(customer?.id)).length;
+  const s = await getSettings();
 
   const nav = [
     { label: "Home", href: "/" },

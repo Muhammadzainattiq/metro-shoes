@@ -7,7 +7,7 @@ export const metadata = { title: "Orders" };
 
 export default async function OrdersPage() {
   const c = await requireCustomer("/account/orders");
-  const orders = listOrders({ customerId: c.id, limit: 200 });
+  const orders = await listOrders({ customerId: c.id, limit: 200 });
   return (
     <div>
       <h2 className="mb-6 text-2xl">Orders &amp; returns</h2>

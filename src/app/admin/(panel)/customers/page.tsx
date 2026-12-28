@@ -10,7 +10,7 @@ export const metadata = { title: "Customers" };
 export default async function CustomersAdmin({ searchParams }: { searchParams: SP }) {
   await requireStaff(["ORDER_HANDLER"]);
   const sp = await searchParams;
-  const rows = listCustomers(sp.q?.trim());
+  const rows = await listCustomers(sp.q?.trim());
   return (
     <div>
       <PageHead title="Customers" sub={`${rows.length} shown`} />
@@ -20,13 +20,13 @@ export default async function CustomersAdmin({ searchParams }: { searchParams: S
         <table className="adm-table">
           <thead><tr><th>Customer</th><th>Mobile</th><th>Region</th><th>Loyalty</th><th>Orders</th><th>Joined</th><th>Account</th></tr></thead>
           <tbody>
-            {rows.map((c) => {
+            {await Promise.all(rows.map(async (c) => {
               const locked = c.locked_until && new Date(c.locked_until) > new Date();
               return (
                 <tr key={c.id}>
                   <td>{c.full_name}<span className="block text-xs text-cocoa">{c.email}</span></td>
                   <td>{c.mobile}</td><td>{c.region}</td>
-                  <td>{customerLoyalty(c.id).tier.toLowerCase()}</td>
+                  <td>{(await customerLoyalty(c.id)).tier.toLowerCase()}</td>
                   <td><Link href={`/admin/orders?q=${encodeURIComponent(c.email)}`} className="underline">{c.orders}</Link></td>
                   <td>{fmtDate(c.created_at, false)}</td>
                   <td>
@@ -36,7 +36,7 @@ export default async function CustomersAdmin({ searchParams }: { searchParams: S
                   </td>
                 </tr>
               );
-            })}
+            }))}
           </tbody>
         </table>
       </div>

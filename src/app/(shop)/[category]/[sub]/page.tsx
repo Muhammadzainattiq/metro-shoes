@@ -7,13 +7,13 @@ type Params = Promise<{ category: string; sub: string }>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { category, sub } = await params;
-  const found = findCategory(category, sub);
+  const found = await findCategory(category, sub);
   return { title: found?.sub ? `${found.sub.name} · ${found.top.name}` : "Not found" };
 }
 
 export default async function SubcategoryPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const { category, sub } = await params;
-  const found = findCategory(category, sub);
+  const found = await findCategory(category, sub);
   if (!found?.sub) notFound();
   return (
     <Listing

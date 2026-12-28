@@ -9,7 +9,7 @@ const TONE = { REQUESTED: "badge-gold", RECEIVED: "badge-blue", REFUNDED: "badge
 export default async function ReturnsAdmin({ searchParams }: { searchParams: SP }) {
   await requireStaff();
   const sp = await searchParams;
-  const rows = listReturns(["REQUESTED", "RECEIVED", "REFUNDED", "REJECTED"].includes(sp.status ?? "") ? sp.status : undefined);
+  const rows = await listReturns(["REQUESTED", "RECEIVED", "REFUNDED", "REJECTED"].includes(sp.status ?? "") ? sp.status : undefined);
   return (
     <div>
       <PageHead title="Returns" sub="14-day window · unworn, original packaging · sale items exchange or credit only" />

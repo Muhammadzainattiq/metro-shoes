@@ -40,15 +40,15 @@ export function allowedPaymentMethods(country: "PK" | "UK"): PaymentMethod[] {
   return country === "PK" ? ["CARD", "COD", "BANK_TRANSFER"] : ["CARD"];
 }
 
-export function buildQuote(req: QuoteRequest): CheckoutQuote {
-  const s = getSettings();
-  const lines = req.lines ?? cartLines({ customerId: req.customerId });
+export async function buildQuote(req: QuoteRequest): Promise<CheckoutQuote> {
+  const s = await getSettings();
+  const lines = req.lines ?? await cartLines({ customerId: req.customerId });
   const currency = currencyForRegion(req.country);
-  const loyalty = customerLoyalty(req.customerId);
+  const loyalty = await customerLoyalty(req.customerId);
   let promo: PromoInput | null = null;
   let promoError: string | null = null;
   if (req.promoCode) {
-    const check = checkPromo(req.promoCode, req.customerId);
+    const check = await checkPromo(req.promoCode, req.customerId);
     if (check.ok) promo = check.input;
     else promoError = check.reason;
   }
@@ -88,12 +88,14 @@ export type PlaceOrderResult =
   | { ok: true; orderNumber: string }
   | { ok: false; error: string; notices?: CartNotice[]; fieldErrors?: Record<string, string> };
 
-export function placeOrder(input: PlaceOrderInput): PlaceOrderResult {
-  const s = getSettings();
-  const customer = db().prepare("SELECT id FROM customers WHERE id = ?").get(input.customerId) as { id: number } | undefined;
+const bagSignature = (lines: CartLine[]) => lines.map((l) => [l.variantId, l.quantity, l.pricePkr, l.salePricePkr].join(":")).sort().join("|");
+
+export async function placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResult> {
+  const s = await getSettings();
+  const customer = await db().prepare("SELECT id FROM customers WHERE id = ?").get(input.customerId) as { id: number } | undefined;
   if (!customer) return { ok: false, error: "Please sign in again." };
 
-  const address: AddressRow | undefined = getAddress(input.customerId, input.addressId);
+  const address: AddressRow | undefined = await getAddress(input.customerId, input.addressId);
   if (!address) return { ok: false, error: "Choose a delivery address.", fieldErrors: { addressId: "Choose a delivery address." } };
   const country = address.country;
   const currency = currencyForRegion(country);
@@ -101,18 +103,18 @@ export function placeOrder(input: PlaceOrderInput): PlaceOrderResult {
     return { ok: false, error: "Cash on delivery and bank transfer are available in Pakistan only. Please pay by card." };
 
   // A3 – stock is checked again at checkout.
-  const { lines, notices } = reconcileCart({ customerId: input.customerId });
+  const { lines, notices } = await reconcileCart({ customerId: input.customerId });
   if (notices.length > 0) return { ok: false, error: "Your bag changed because of stock or price updates. Please review it before paying.", notices };
   if (lines.length === 0) return { ok: false, error: "Your bag is empty." };
 
   // A4 – the rate locked when checkout started (30 minutes).
   let lock: RateLock | null = null;
   if (currency === "GBP") {
-    lock = getValidLock(input.customerId);
+    lock = await getValidLock(input.customerId);
     if (!lock) return { ok: false, error: "Your 30-minute exchange-rate lock has expired. We have refreshed the prices – please review your order and place it again." };
   }
 
-  const q = buildQuote({ customerId: input.customerId, country, paymentMethod: input.paymentMethod, promoCode: input.promoCode, lock, lines });
+  const q = await buildQuote({ customerId: input.customerId, country, paymentMethod: input.paymentMethod, promoCode: input.promoCode, lock, lines });
   if (!q.quote) return { ok: false, error: q.error ?? "Unable to price your order." };
   if (input.promoCode && q.promoError) return { ok: false, error: q.promoError, fieldErrors: { promoCode: q.promoError } };
   if (q.error) return { ok: false, error: q.error };
@@ -124,17 +126,25 @@ export function placeOrder(input: PlaceOrderInput): PlaceOrderResult {
     if (Object.keys(errs).length) return { ok: false, error: "Please check your card details.", fieldErrors: errs };
   }
 
-  const loyalty = customerLoyalty(input.customerId);
+  const loyalty = await customerLoyalty(input.customerId);
   const now = new Date();
-  const promoId = quote.promoDiscount > 0 && input.promoCode ? (db().prepare("SELECT id FROM promo_codes WHERE code = ?").get(input.promoCode.trim().toUpperCase()) as { id: number } | undefined)?.id ?? null : null;
+  const promoId = quote.promoDiscount > 0 && input.promoCode ? (await db().prepare("SELECT id FROM promo_codes WHERE code = ?").get(input.promoCode.trim().toUpperCase()) as { id: number } | undefined)?.id ?? null : null;
 
   try {
-    const orderId = tx(() => {
-      const orderNumber = nextOrderNumber(now);
+    const orderId = await tx(async () => {
+      // The checks above ran before this transaction took the write lock, so make sure a second
+      // submission has not already ordered this bag or used the last redemption of the code.
+      if (bagSignature(await cartLines({ customerId: input.customerId })) !== bagSignature(lines))
+        throw new BusinessError("Your bag changed while the order was being placed. Please review it and try again.", "BAG_CHANGED");
+      if (promoId) {
+        const promoNow = await checkPromo(input.promoCode!, input.customerId);
+        if (!promoNow.ok) throw new BusinessError(promoNow.reason, "PROMO_UNAVAILABLE");
+      }
+      const orderNumber = await nextOrderNumber(now);
       const confirmHours = input.paymentMethod === "BANK_TRANSFER" ? s.confirmHoursBankTransfer : s.confirmHoursStandard;
       const pkrEquiv = currency === "GBP" && lock ? gbpToPkr(quote.goodsTotal, lock.rate4) : quote.goodsTotal;
       const id = Number(
-        db()
+        (await db()
           .prepare(
             `INSERT INTO orders (order_number, customer_id, status, country, currency, exchange_rate4, exchange_rate_id, margin_bp,
                recipient_name, mobile, line1, line2, city, province, postcode, payment_method, payment_status,
@@ -182,13 +192,13 @@ export function placeOrder(input: PlaceOrderInput): PlaceOrderResult {
             input.note?.trim().slice(0, 500) || null,
             nowIso(now),
             nowIso(now),
-          ).lastInsertRowid,
+          )).lastInsertRowid,
       );
 
       for (const line of lines) {
         const priced = quote.lines.find((l) => l.key === line.variantId)!;
         // A12: order placed → reserved + q. Conditional update = first order wins the last unit.
-        applyMovement({
+        await applyMovement({
           variantId: line.variantId,
           type: "ORDER_PLACED",
           onHandChange: 0,
@@ -198,7 +208,7 @@ export function placeOrder(input: PlaceOrderInput): PlaceOrderResult {
           orderNumber,
           actor: input.actor,
         });
-        db()
+        await db()
           .prepare(
             `INSERT INTO order_items (order_id, variant_id, product_id, product_name, sku, colour, size_label, category_slug, image, quantity,
                                       unit_price, unit_price_pkr, regular_price_pkr, is_sale, line_total, line_discount, is_returnable)
@@ -221,45 +231,45 @@ export function placeOrder(input: PlaceOrderInput): PlaceOrderResult {
             priced.isSale ? 1 : 0,
             priced.lineTotal,
             priced.lineDiscount,
-            (db().prepare("SELECT is_pierced_jewellery FROM products WHERE id = ?").get(line.productId) as { is_pierced_jewellery: number }).is_pierced_jewellery ? 0 : 1,
+            (await db().prepare("SELECT is_pierced_jewellery FROM products WHERE id = ?").get(line.productId) as { is_pierced_jewellery: number }).is_pierced_jewellery ? 0 : 1,
           );
       }
 
-      db()
+      await db()
         .prepare("INSERT INTO order_status_history (order_id, from_status, to_status, actor_type, actor_id, actor_label, note, created_at) VALUES (?, NULL, 'AWAITING_CONFIRMATION', ?, ?, ?, ?, ?)")
         .run(id, input.actor.type, input.actor.id, input.actor.label, "Order placed online; stock reserved", nowIso(now));
-      if (promoId) db().prepare("INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)").run(promoId, input.customerId, id, nowIso(now));
+      if (promoId) await db().prepare("INSERT INTO promo_redemptions (promo_id, customer_id, order_id, created_at) VALUES (?, ?, ?, ?)").run(promoId, input.customerId, id, nowIso(now));
 
       // A9 – card payments through the sandbox gateway; only token + last 4 stored.
       if (input.paymentMethod === "CARD" && input.card) {
         const charge = chargeCard(input.card, quote.orderTotal, currency);
-        recordPayment({ orderId: id, kind: "CHARGE", method: "CARD", amount: quote.orderTotal, currency, token: charge.token, last4: charge.last4, brand: charge.brand, reference: charge.reference, recordedBy: "customer" });
-        db().prepare("UPDATE orders SET payment_status = 'PAID' WHERE id = ?").run(id);
+        await recordPayment({ orderId: id, kind: "CHARGE", method: "CARD", amount: quote.orderTotal, currency, token: charge.token, last4: charge.last4, brand: charge.brand, reference: charge.reference, recordedBy: "customer" });
+        await db().prepare("UPDATE orders SET payment_status = 'PAID' WHERE id = ?").run(id);
       }
-      if (lock) markLockUsed(lock.id);
+      if (lock) await markLockUsed(lock.id);
+      await removeVariantsFromCart(input.customerId, lines.map((l) => l.variantId));
       return id;
     });
 
-    removeVariantsFromCart(input.customerId, lines.map((l) => l.variantId));
-    const order = getOrderById(orderId)!;
+    const order = (await getOrderById(orderId))!;
     const paymentText =
       order.payment_method === "BANK_TRANSFER"
         ? `\n\nPlease pay ${formatMoney(order.order_total, order.currency)} by bank transfer within ${s.bankTransferHours} hours, quoting ${order.order_number}:\n${s.bankAccountDetails}`
         : order.payment_method === "COD"
           ? `\n\nPlease have ${formatMoney(order.order_total, order.currency)} ready in cash on delivery.`
           : "";
-    notifyCustomer({
+    await notifyCustomer({
       customerId: input.customerId,
       orderId,
       subject: `We have received your order ${order.order_number}`,
       email: `Thank you for shopping with Metro Shoes. ${CUSTOMER_MESSAGE.AWAITING_CONFIRMATION}.\n\nOrder total: ${formatMoney(order.order_total, order.currency)} (including ${order.tax_label} of ${formatMoney(order.tax_included, order.currency)}).${paymentText}`,
       sms: `Order ${order.order_number} received (${formatMoney(order.order_total, order.currency)}). We will contact you to confirm it.`,
     });
-    staffAlertNewOrder(order);
+    await staffAlertNewOrder(order);
     return { ok: true, orderNumber: order.order_number };
   } catch (e) {
     if (e instanceof BusinessError) {
-      if (e.code === "OUT_OF_STOCK") reconcileCart({ customerId: input.customerId });
+      if (e.code === "OUT_OF_STOCK") await reconcileCart({ customerId: input.customerId });
       return { ok: false, error: e.code === "OUT_OF_STOCK" ? `${e.message} Another customer has just bought it – your bag has been updated.` : e.message };
     }
     throw e;

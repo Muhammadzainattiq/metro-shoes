@@ -10,9 +10,9 @@ export default async function PrintDoc({ params, searchParams }: { params: Promi
   await requireStaff();
   const { number } = await params;
   const doc = (await searchParams).doc === "packing" ? "packing" : "invoice";
-  const o = getOrderByNumber(number);
+  const o = await getOrderByNumber(number);
   if (!o) notFound();
-  const items = orderItems(o.id);
+  const items = await orderItems(o.id);
   const m = (v: number) => formatMoney(v, o.currency);
   return (
     <div className="mx-auto max-w-3xl bg-white p-10 text-[0.95rem]">

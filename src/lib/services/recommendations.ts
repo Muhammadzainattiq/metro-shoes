@@ -1,4 +1,4 @@
-import { db } from "@/lib/db";
+import { db, sqlDaysAgo } from "@/lib/db";
 import { storefrontProducts, type ProductView } from "@/lib/services/catalogue";
 
 /**
@@ -13,13 +13,13 @@ const COMPLEMENTS: Record<string, string[]> = {
   accessories: ["shoes", "handbags"],
 };
 
-export function recommendFor(product: Pick<ProductView, "id" | "categorySlug" | "effectivePricePkr" | "colourFamily">, excludeProductIds: number[] = [], limit = 4): ProductView[] {
+export async function recommendFor(product: Pick<ProductView, "id" | "categorySlug" | "effectivePricePkr" | "colourFamily">, excludeProductIds: number[] = [], limit = 4): Promise<ProductView[]> {
   const sold30 = new Map(
     (
-      db()
+      await db()
         .prepare(
           `SELECT oi.product_id, SUM(oi.quantity) units FROM order_items oi JOIN orders o ON o.id = oi.order_id
-            WHERE o.status <> 'CANCELLED' AND o.placed_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days') GROUP BY oi.product_id`,
+            WHERE o.status <> 'CANCELLED' AND o.placed_at >= ${sqlDaysAgo(30)} GROUP BY oi.product_id`,
         )
         .all() as { product_id: number; units: number }[]
     ).map((r) => [r.product_id, r.units]),
@@ -27,7 +27,7 @@ export function recommendFor(product: Pick<ProductView, "id" | "categorySlug" | 
   const low = Math.ceil(product.effectivePricePkr * 0.7);
   const high = Math.floor(product.effectivePricePkr * 1.3);
   const exclude = new Set([product.id, ...excludeProductIds]);
-  const candidates = storefrontProducts().filter(
+  const candidates = (await storefrontProducts()).filter(
     (p) =>
       COMPLEMENTS[product.categorySlug]?.includes(p.categorySlug) &&
       !exclude.has(p.id) &&

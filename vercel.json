@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "regions": ["dub1"],
+  "functions": {
+    "src/app/api/jobs/route.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  },
+  "schedules": {
+    "metro-jobs": { "schedule": "*/15 * * * *", "function": "api/jobs" }
+  }
+}

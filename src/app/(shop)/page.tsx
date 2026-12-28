@@ -40,12 +40,12 @@ function Rail({ products, ctx, wished }: { products: ProductView[]; ctx: ShopCon
 
 export default async function HomePage() {
   const [ctx, customer] = await Promise.all([getShopContext(), getCustomer()]);
-  const wished = new Set(wishlistIds(customer?.id));
-  const all = storefrontProducts();
-  const s = getSettings();
+  const wished = new Set(await wishlistIds(customer?.id));
+  const all = await storefrontProducts();
+  const s = await getSettings();
   const inStock = all.filter((p) => p.totalAvailable > 0);
   const newArrivals = inStock.filter((p) => p.isNew && p.categorySlug === "shoes").concat(inStock.filter((p) => p.isNew && p.categorySlug !== "shoes")).slice(0, 4);
-  const bestShoes = bestSellers(4, "shoes");
+  const bestShoes = await bestSellers(4, "shoes");
   const bags = inStock.filter((p) => p.categorySlug === "handbags").sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured) || b.sold - a.sold).slice(0, 4);
   const accessories = inStock.filter((p) => p.categorySlug === "accessories").sort((a, b) => b.sold - a.sold).slice(0, 4);
   const sale = inStock.filter((p) => p.salePricePkr != null).slice(0, 4);
@@ -173,7 +173,7 @@ export default async function HomePage() {
         <SectionHead eyebrow="Carry Beautifully" title="Featured Handbags" href="/handbags" />
         <Rail products={bags} ctx={ctx} wished={wished} />
         <p className="reveal mt-8 border-l-2 border-champagne pl-4 text-cocoa">
-          Pair any full-price handbag with full-price shoes and receive {getSettings().bundleBp / 100}% off the handbag — applied automatically in your bag.
+          Pair any full-price handbag with full-price shoes and receive {(await getSettings()).bundleBp / 100}% off the handbag — applied automatically in your bag.
         </p>
       </section>
 

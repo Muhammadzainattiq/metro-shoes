@@ -16,11 +16,11 @@ const RETURN_STATUS = { REQUESTED: "Awaiting your parcel", RECEIVED: "Received �
 export default async function OrderDetailPage({ params }: { params: Promise<{ number: string }> }) {
   const { number } = await params;
   const c = await requireCustomer(`/account/orders/${number}`);
-  const order = getOrderByNumber(number);
+  const order = await getOrderByNumber(number);
   if (!order || order.customer_id !== c.id) notFound();
-  const items = orderItems(order.id);
-  const history = statusHistory(order.id);
-  const returns = returnsForOrder(order.id);
+  const items = await orderItems(order.id);
+  const history = await statusHistory(order.id);
+  const returns = await returnsForOrder(order.id);
   const m = (v: number) => formatMoney(v, order.currency);
   const reached = new Map<OrderStatus, string>();
   for (const h of history) if (!reached.has(h.to_status)) reached.set(h.to_status, h.created_at);
@@ -28,7 +28,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ nu
   const currentIdx = PROGRESS.indexOf(order.status);
   const doneIdx = currentIdx >= 0 ? currentIdx : Math.max(...PROGRESS.map((p, i) => (reached.has(p) ? i : -1)));
   const canCancel = order.status === "AWAITING_CONFIRMATION" || order.status === "CONFIRMED";
-  const elig = returnEligibility(order.id, c.id);
+  const elig = await returnEligibility(order.id, c.id);
 
   return (
     <div className="space-y-12">
@@ -68,7 +68,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ nu
         {elig.ok && order.delivered_at && (
           <ReturnForm
             orderNumber={order.order_number}
-            windowEnds={returnWindowEnds(order.delivered_at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}
+            windowEnds={(await returnWindowEnds(order.delivered_at)).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}
             reasons={Object.entries(REASON_LABEL)}
             items={items.map((i) => ({ id: i.id, name: i.product_name, detail: `${i.colour}${i.size_label ? ` · ${i.size_label}` : ""}`, max: i.quantity - i.returned_qty, isSale: !!i.is_sale, returnable: !!i.is_returnable }))}
           />
@@ -141,10 +141,10 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ nu
         <section>
           <h3 className="label mb-4">Returns</h3>
           <div className="space-y-4">
-            {returns.map((r) => (
+            {await Promise.all(returns.map(async (r) => (
               <div key={r.id} className="border hairline p-5">
                 <div className="flex flex-wrap justify-between gap-2"><p>Return #{r.id} · {REASON_LABEL[r.reason_code]}</p><p className="text-gold">{RETURN_STATUS[r.status]}</p></div>
-                <ul className="mt-2 text-sm text-cocoa">{returnItems(r.id).map((ri) => <li key={ri.id}>{ri.product_name} × {ri.quantity}</li>)}</ul>
+                <ul className="mt-2 text-sm text-cocoa">{(await returnItems(r.id)).map((ri) => <li key={ri.id}>{ri.product_name} × {ri.quantity}</li>)}</ul>
                 {r.status === "REFUNDED" && (
                   <p className="mt-2 text-sm">
                     {r.refund_original > 0 && <>Refunded {m(r.refund_original)} to your original payment method. </>}
@@ -154,7 +154,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ nu
                 )}
                 {r.status === "REJECTED" && r.staff_notes && <p className="mt-2 text-sm text-rose">{r.staff_notes}</p>}
               </div>
-            ))}
+            )))}
           </div>
         </section>
       )}

@@ -8,12 +8,12 @@ export const metadata = { title: "Deliveries & POS" };
 export default async function DeliveriesAdmin({ searchParams }: { searchParams: SP }) {
   await requireStaff(["WAREHOUSE"]);
   const sp = await searchParams;
-  const suppliers = db().prepare("SELECT id, name FROM suppliers ORDER BY name").all() as { id: number; name: string }[];
-  const deliveries = db().prepare(
+  const suppliers = await db().prepare("SELECT id, name FROM suppliers ORDER BY name").all() as { id: number; name: string }[];
+  const deliveries = await db().prepare(
     `SELECT d.id, d.reference, d.received_by, d.received_at, s.name AS supplier, (SELECT SUM(quantity) FROM supplier_delivery_items WHERE delivery_id = d.id) AS units
        FROM supplier_deliveries d JOIN suppliers s ON s.id = d.supplier_id ORDER BY d.received_at DESC LIMIT 20`,
   ).all() as { id: number; reference: string; received_by: string; received_at: string; supplier: string; units: number }[];
-  const pos = db().prepare("SELECT p.id, p.store_name, p.staff_label, p.total_pkr, p.created_at, (SELECT SUM(quantity) FROM pos_sale_items WHERE pos_sale_id = p.id) AS units FROM pos_sales p ORDER BY p.created_at DESC LIMIT 20").all() as { id: number; store_name: string; staff_label: string; total_pkr: number; created_at: string; units: number }[];
+  const pos = await db().prepare("SELECT p.id, p.store_name, p.staff_label, p.total_pkr, p.created_at, (SELECT SUM(quantity) FROM pos_sale_items WHERE pos_sale_id = p.id) AS units FROM pos_sales p ORDER BY p.created_at DESC LIMIT 20").all() as { id: number; store_name: string; staff_label: string; total_pkr: number; created_at: string; units: number }[];
   return (
     <div>
       <PageHead title="Supplier deliveries & in-store sales" sub="Both update the shared stock record immediately, so the website never oversells (A12)" />

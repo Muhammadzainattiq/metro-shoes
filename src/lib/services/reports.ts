@@ -22,8 +22,8 @@ interface OrderLite {
 
 const toPkr = (amount: number, currency: "PKR" | "GBP", rate4: number | null) => (currency === "GBP" && rate4 ? gbpToPkr(amount, rate4) : amount);
 
-function orders(sinceIso?: string): OrderLite[] {
-  return db()
+async function orders(sinceIso?: string): Promise<OrderLite[]> {
+  return await db()
     .prepare(
       `SELECT o.id, o.order_number, o.status, o.currency, o.exchange_rate4, o.order_total, o.goods_total, o.placed_at, o.confirmed_at,
               o.confirmation_deadline, o.payment_method, c.full_name AS customer_name
@@ -34,8 +34,14 @@ function orders(sinceIso?: string): OrderLite[] {
 
 const isSale = (o: OrderLite) => o.status !== "CANCELLED";
 
-export function dashboardMetrics(now = new Date()) {
-  const all = orders();
+export async function dashboardMetrics(now = new Date()) {
+  const [all, categorySales, bestSellers, reorder, stageDurations] = await Promise.all([
+    orders(),
+    salesByCategory(),
+    topProducts(10),
+    reorderReport(),
+    averageStageDurations(),
+  ]);
   const startOfDay = new Date(now);
   startOfDay.setHours(0, 0, 0, 0);
   const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
@@ -75,15 +81,15 @@ export function dashboardMetrics(now = new Date()) {
     cancelledPct: all.length ? Math.round((cancelledCount / all.length) * 1000) / 10 : 0,
     confirmedCount,
     cancelledCount,
-    salesByCategory: salesByCategory(),
-    topProducts: topProducts(10),
-    lowStock: reorderReport().slice(0, 12),
-    stageDurations: averageStageDurations(),
+    salesByCategory: categorySales,
+    topProducts: bestSellers,
+    lowStock: reorder.slice(0, 12),
+    stageDurations,
   };
 }
 
-export function salesByCategory(sinceIso?: string) {
-  const rows = db()
+export async function salesByCategory(sinceIso?: string) {
+  const rows = await db()
     .prepare(
       `SELECT oi.category_slug, oi.line_total, oi.line_discount, oi.quantity, o.currency, o.exchange_rate4
          FROM order_items oi JOIN orders o ON o.id = oi.order_id
@@ -100,21 +106,21 @@ export function salesByCategory(sinceIso?: string) {
   return ["shoes", "handbags", "accessories"].map((c) => map.get(c) ?? { category: c, total: 0, units: 0 });
 }
 
-export function topProducts(limit = 10, sinceIso?: string) {
-  return db()
+export async function topProducts(limit = 10, sinceIso?: string) {
+  return await db()
     .prepare(
-      `SELECT oi.product_id, oi.product_name, p.code, p.slug, SUM(oi.quantity) AS units,
+      `SELECT oi.product_id, MAX(oi.product_name) AS product_name, p.code, p.slug, SUM(oi.quantity) AS units,
               (SELECT url FROM product_images WHERE product_id = oi.product_id ORDER BY sort_order LIMIT 1) AS image
          FROM order_items oi JOIN orders o ON o.id = oi.order_id JOIN products p ON p.id = oi.product_id
         WHERE o.status <> 'CANCELLED' ${sinceIso ? "AND o.placed_at >= ?" : ""}
-        GROUP BY oi.product_id ORDER BY units DESC LIMIT ?`,
+        GROUP BY oi.product_id, p.id ORDER BY units DESC, oi.product_id DESC LIMIT ?`,
     )
     .all(...(sinceIso ? [sinceIso, limit] : [limit])) as { product_id: number; product_name: string; code: string; slug: string; units: number; image: string | null }[];
 }
 
 /** Average time spent in each processing stage, from the status history. */
-export function averageStageDurations() {
-  const rows = db().prepare("SELECT order_id, from_status, to_status, created_at FROM order_status_history WHERE from_status IS NULL OR from_status <> to_status ORDER BY order_id, created_at, id").all() as {
+export async function averageStageDurations() {
+  const rows = await db().prepare("SELECT order_id, from_status, to_status, created_at FROM order_status_history WHERE from_status IS NULL OR from_status <> to_status ORDER BY order_id, created_at, id").all() as {
     order_id: number;
     from_status: OrderStatus | null;
     to_status: OrderStatus;
@@ -138,8 +144,8 @@ export function averageStageDurations() {
   });
 }
 
-export function salesReport(fromIso: string, toIso: string) {
-  const rows = db()
+export async function salesReport(fromIso: string, toIso: string) {
+  const rows = await db()
     .prepare(
       `SELECT o.order_number, o.placed_at, o.status, o.country, o.currency, o.exchange_rate4, o.payment_method, o.goods_total, o.delivery_fee, o.cod_fee,
               o.order_total, o.tax_included, o.bundle_discount + o.loyalty_discount + o.promo_discount AS discounts, c.full_name AS customer
@@ -174,7 +180,7 @@ export function salesReport(fromIso: string, toIso: string) {
       taxPkr: live.filter((r) => r.currency === "PKR").reduce((s, r) => s + r.tax_included, 0),
       vatGbp: live.filter((r) => r.currency === "GBP").reduce((s, r) => s + r.tax_included, 0),
     },
-    byCategory: salesByCategory(fromIso),
-    top: topProducts(10, fromIso),
+    byCategory: await salesByCategory(fromIso),
+    top: await topProducts(10, fromIso),
   };
 }

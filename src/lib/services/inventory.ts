@@ -1,4 +1,4 @@
-import { db, nowIso, tx } from "@/lib/db";
+import { db, nowIso, sqlDaysAgo, tx } from "@/lib/db";
 import { BusinessError, type Actor } from "@/lib/errors";
 import { getSettings } from "@/lib/settings";
 import { staffAlert } from "@/lib/services/notifications";
@@ -46,18 +46,18 @@ export interface StockLevel {
   available: number;
 }
 
-export function getStock(variantId: number): StockLevel {
-  const row = db().prepare("SELECT stock_on_hand, stock_reserved FROM inventory WHERE variant_id = ?").get(variantId) as
+export async function getStock(variantId: number): Promise<StockLevel> {
+  const row = await db().prepare("SELECT stock_on_hand, stock_reserved FROM inventory WHERE variant_id = ?").get(variantId) as
     | { stock_on_hand: number; stock_reserved: number }
     | undefined;
   if (!row) return { variantId, onHand: 0, reserved: 0, available: 0 };
   return { variantId, onHand: row.stock_on_hand, reserved: row.stock_reserved, available: row.stock_on_hand - row.stock_reserved };
 }
 
-export function getStockMap(variantIds: number[]): Map<number, StockLevel> {
+export async function getStockMap(variantIds: number[]): Promise<Map<number, StockLevel>> {
   const map = new Map<number, StockLevel>();
   if (variantIds.length === 0) return map;
-  const rows = db()
+  const rows = await db()
     .prepare(`SELECT variant_id, stock_on_hand, stock_reserved FROM inventory WHERE variant_id IN (${variantIds.map(() => "?").join(",")})`)
     .all(...variantIds) as { variant_id: number; stock_on_hand: number; stock_reserved: number }[];
   for (const r of rows) map.set(r.variant_id, { variantId: r.variant_id, onHand: r.stock_on_hand, reserved: r.stock_reserved, available: r.stock_on_hand - r.stock_reserved });
@@ -66,9 +66,9 @@ export function getStockMap(variantIds: number[]): Map<number, StockLevel> {
 }
 
 /** Customer-facing availability text (A12). */
-export function availabilityLabel(available: number): { label: string; tone: "out" | "low" | "in" } {
+export async function availabilityLabel(available: number): Promise<{ label: string; tone: "out" | "low" | "in" }> {
   if (available <= 0) return { label: "Out of stock", tone: "out" };
-  if (available <= getSettings().lowStockThreshold) return { label: `Only ${available} left`, tone: "low" };
+  if (available <= (await getSettings()).lowStockThreshold) return { label: `Only ${available} left`, tone: "low" };
   return { label: "In stock", tone: "in" };
 }
 
@@ -84,13 +84,13 @@ export interface MovementInput {
 }
 
 /** Must be called inside a transaction (see `tx`). Throws BusinessError if stock rules would be broken. */
-export function applyMovement(m: MovementInput): StockLevel {
-  const before = getStock(m.variantId);
-  const exists = db().prepare("SELECT 1 FROM inventory WHERE variant_id = ?").get(m.variantId);
-  if (!exists) db().prepare("INSERT INTO inventory (variant_id, stock_on_hand, stock_reserved, updated_at) VALUES (?, 0, 0, ?)").run(m.variantId, nowIso());
+export async function applyMovement(m: MovementInput): Promise<StockLevel> {
+  const before = await getStock(m.variantId);
+  const exists = await db().prepare("SELECT 1 FROM inventory WHERE variant_id = ?").get(m.variantId);
+  if (!exists) await db().prepare("INSERT INTO inventory (variant_id, stock_on_hand, stock_reserved, updated_at) VALUES (?, 0, 0, ?)").run(m.variantId, nowIso());
 
   // Conditional update: the WHERE clause guarantees available stock never goes negative.
-  const result = db()
+  const result = await db()
     .prepare(
       `UPDATE inventory
           SET stock_on_hand = stock_on_hand + @dOn,
@@ -104,7 +104,7 @@ export function applyMovement(m: MovementInput): StockLevel {
     .run({ id: m.variantId, dOn: m.onHandChange, dRes: m.reservedChange, now: nowIso() });
 
   if (result.changes !== 1) {
-    const sku = (db().prepare("SELECT sku FROM product_variants WHERE id = ?").get(m.variantId) as { sku: string } | undefined)?.sku;
+    const sku = (await db().prepare("SELECT sku FROM product_variants WHERE id = ?").get(m.variantId) as { sku: string } | undefined)?.sku;
     throw new BusinessError(
       m.type === "ORDER_PLACED" || m.type === "POS_SALE"
         ? `Sorry, ${sku ?? "this item"} is no longer available in the quantity requested (only ${Math.max(0, before.available)} available).`
@@ -113,8 +113,8 @@ export function applyMovement(m: MovementInput): StockLevel {
     );
   }
 
-  const after = getStock(m.variantId);
-  db()
+  const after = await getStock(m.variantId);
+  await db()
     .prepare(
       `INSERT INTO stock_movements (variant_id, movement_type, on_hand_change, reserved_change, on_hand_after, reserved_after,
                                     reason, order_id, order_number, actor_type, actor_id, actor_label, created_at)
@@ -136,12 +136,12 @@ export function applyMovement(m: MovementInput): StockLevel {
       nowIso(),
     );
 
-  const threshold = getSettings().lowStockThreshold;
+  const threshold = (await getSettings()).lowStockThreshold;
   if (after.available <= threshold && before.available > threshold) {
-    const v = db()
+    const v = await db()
       .prepare("SELECT v.sku, p.name, v.colour, v.size_label FROM product_variants v JOIN products p ON p.id = v.product_id WHERE v.id = ?")
       .get(m.variantId) as { sku: string; name: string; colour: string; size_label: string | null };
-    staffAlert(
+    await staffAlert(
       "LOW_STOCK",
       `Low stock: ${v.name} – ${v.colour}${v.size_label ? ` ${v.size_label}` : ""} (${v.sku}) has ${after.available} available.`,
       { variantId: m.variantId },
@@ -154,21 +154,21 @@ export function applyMovement(m: MovementInput): StockLevel {
 // Staff operations (each runs in its own transaction)
 // ---------------------------------------------------------------------------
 
-export function recordPosSale(items: { variantId: number; quantity: number }[], storeName: string, actor: Actor) {
+export async function recordPosSale(items: { variantId: number; quantity: number }[], storeName: string, actor: Actor) {
   if (items.length === 0) throw new BusinessError("Add at least one item to the sale.");
-  return tx(() => {
+  return await tx(async () => {
     let total = 0;
     const saleId = Number(
-      db().prepare("INSERT INTO pos_sales (store_name, staff_label, total_pkr, created_at) VALUES (?, ?, 0, ?)").run(storeName, actor.label, nowIso())
+      (await db().prepare("INSERT INTO pos_sales (store_name, staff_label, total_pkr, created_at) VALUES (?, ?, 0, ?)").run(storeName, actor.label, nowIso()))
         .lastInsertRowid,
     );
     for (const item of items) {
       if (!Number.isInteger(item.quantity) || item.quantity < 1) throw new BusinessError("Quantities must be whole numbers of at least 1.");
-      const price = db()
+      const price = await db()
         .prepare("SELECT COALESCE(p.sale_price_pkr_minor, p.price_pkr_minor) AS price FROM product_variants v JOIN products p ON p.id = v.product_id WHERE v.id = ?")
         .get(item.variantId) as { price: number } | undefined;
       if (!price) throw new BusinessError("Unknown SKU.");
-      applyMovement({
+      await applyMovement({
         variantId: item.variantId,
         type: "POS_SALE",
         onHandChange: -item.quantity,
@@ -176,15 +176,15 @@ export function recordPosSale(items: { variantId: number; quantity: number }[], 
         reason: `In-store sale at ${storeName} (POS #${saleId})`,
         actor,
       });
-      db().prepare("INSERT INTO pos_sale_items (pos_sale_id, variant_id, quantity, unit_price_pkr) VALUES (?, ?, ?, ?)").run(saleId, item.variantId, item.quantity, price.price);
+      await db().prepare("INSERT INTO pos_sale_items (pos_sale_id, variant_id, quantity, unit_price_pkr) VALUES (?, ?, ?, ?)").run(saleId, item.variantId, item.quantity, price.price);
       total += price.price * item.quantity;
     }
-    db().prepare("UPDATE pos_sales SET total_pkr = ? WHERE id = ?").run(total, saleId);
+    await db().prepare("UPDATE pos_sales SET total_pkr = ? WHERE id = ?").run(total, saleId);
     return saleId;
   });
 }
 
-export function recordSupplierDelivery(input: {
+export async function recordSupplierDelivery(input: {
   supplierId: number;
   reference: string;
   notes?: string;
@@ -193,16 +193,16 @@ export function recordSupplierDelivery(input: {
 }) {
   if (!input.reference.trim()) throw new BusinessError("Enter the supplier's delivery reference.");
   if (input.items.length === 0) throw new BusinessError("Add at least one SKU to the delivery.");
-  return tx(() => {
+  return await tx(async () => {
     const deliveryId = Number(
-      db()
+      (await db()
         .prepare("INSERT INTO supplier_deliveries (supplier_id, reference, received_by, received_at, notes) VALUES (?, ?, ?, ?, ?)")
-        .run(input.supplierId, input.reference.trim(), input.actor.label, nowIso(), input.notes ?? null).lastInsertRowid,
+        .run(input.supplierId, input.reference.trim(), input.actor.label, nowIso(), input.notes ?? null)).lastInsertRowid,
     );
     for (const item of input.items) {
       if (!Number.isInteger(item.quantity) || item.quantity < 1) throw new BusinessError("Quantities must be whole numbers of at least 1.");
-      db().prepare("INSERT INTO supplier_delivery_items (delivery_id, variant_id, quantity) VALUES (?, ?, ?)").run(deliveryId, item.variantId, item.quantity);
-      applyMovement({
+      await db().prepare("INSERT INTO supplier_delivery_items (delivery_id, variant_id, quantity) VALUES (?, ?, ?)").run(deliveryId, item.variantId, item.quantity);
+      await applyMovement({
         variantId: item.variantId,
         type: "SUPPLIER_DELIVERY",
         onHandChange: item.quantity,
@@ -215,11 +215,11 @@ export function recordSupplierDelivery(input: {
   });
 }
 
-export function adjustStock(input: { variantId: number; change: number; reason: string; actor: Actor }) {
+export async function adjustStock(input: { variantId: number; change: number; reason: string; actor: Actor }) {
   if (!Number.isInteger(input.change) || input.change === 0) throw new BusinessError("Enter a whole-number change other than zero.");
   if (input.reason.trim().length < 3) throw new BusinessError("A reason is required for every manual adjustment.");
-  return tx(() =>
-    applyMovement({
+  return await tx(async () =>
+    await applyMovement({
       variantId: input.variantId,
       type: "MANUAL_ADJUSTMENT",
       onHandChange: input.change,
@@ -244,19 +244,19 @@ export interface ReorderRow {
 }
 
 /** Reorder report – every variant with available stock at or below the threshold (A12). */
-export function reorderReport(): ReorderRow[] {
-  const threshold = getSettings().lowStockThreshold;
-  return db()
+export async function reorderReport(): Promise<ReorderRow[]> {
+  const threshold = (await getSettings()).lowStockThreshold;
+  return await db()
     .prepare(
-      `SELECT v.id AS variantId, v.sku, p.name AS productName, p.code AS productCode, v.colour, v.size_label AS sizeLabel,
-              i.stock_on_hand AS onHand, i.stock_reserved AS reserved, (i.stock_on_hand - i.stock_reserved) AS available,
+      `SELECT v.id AS "variantId", v.sku, p.name AS "productName", p.code AS "productCode", v.colour, v.size_label AS "sizeLabel",
+              i.stock_on_hand AS "onHand", i.stock_reserved AS reserved, (i.stock_on_hand - i.stock_reserved) AS available,
               COALESCE((SELECT SUM(oi.quantity) FROM order_items oi JOIN orders o ON o.id = oi.order_id
-                         WHERE oi.variant_id = v.id AND o.status <> 'CANCELLED' AND o.placed_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-30 days')), 0) AS sold30
+                         WHERE oi.variant_id = v.id AND o.status <> 'CANCELLED' AND o.placed_at >= ${sqlDaysAgo(30)}), 0) AS sold30
          FROM product_variants v
          JOIN products p ON p.id = v.product_id
          JOIN inventory i ON i.variant_id = v.id
         WHERE v.status = 'ACTIVE' AND p.status <> 'DISCONTINUED' AND (i.stock_on_hand - i.stock_reserved) <= ?
-        ORDER BY available ASC, sold30 DESC`,
+        ORDER BY available ASC, sold30 DESC, v.id`,
     )
     .all(threshold) as ReorderRow[];
 }

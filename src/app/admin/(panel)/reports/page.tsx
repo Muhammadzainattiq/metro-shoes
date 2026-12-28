@@ -16,9 +16,9 @@ export default async function ReportsAdmin({ searchParams }: { searchParams: SP 
   const from = sp.from && /^\d{4}-\d{2}-\d{2}$/.test(sp.from) ? sp.from : daysAgo(30);
   const fromIso = new Date(`${from}T00:00:00`).toISOString();
   const toIso = new Date(new Date(`${to}T00:00:00`).getTime() + 86_400_000).toISOString();
-  const report = salesReport(fromIso, toIso);
-  const cats = salesByCategory(fromIso);
-  const top = topProducts(10, fromIso);
+  const report = await salesReport(fromIso, toIso);
+  const cats = await salesByCategory(fromIso);
+  const top = await topProducts(10, fromIso);
   const s = report.summary;
   const pkrShort = (v: number) => `Rs ${Math.round(v / 100).toLocaleString("en-GB")}`;
   const qs = `from=${from}&to=${to}`;

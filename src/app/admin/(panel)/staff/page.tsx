@@ -8,7 +8,7 @@ export const metadata = { title: "Staff" };
 export default async function StaffAdmin({ searchParams }: { searchParams: SP }) {
   const me = await requireStaff(["ADMIN"]);
   const sp = await searchParams;
-  const rows = listStaff();
+  const rows = await listStaff();
   return (
     <div className="max-w-5xl">
       <PageHead title="Staff accounts" sub="Order Handlers confirm and amend orders · Warehouse staff pick, pack, dispatch and manage stock · Administrators can do everything" />

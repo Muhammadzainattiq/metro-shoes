@@ -10,7 +10,7 @@ export default async function ResetPage({ searchParams }: { searchParams: Promis
   const token = (await searchParams).token ?? "";
   let problem: string | null = null;
   try {
-    checkResetToken(token);
+    await checkResetToken(token);
   } catch (e) {
     problem = e instanceof BusinessError ? e.message : "This password-reset link is not valid.";
   }

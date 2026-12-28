@@ -29,10 +29,10 @@ export async function guard(
     // Next.js uses thrown values for redirect()/notFound(); let them through.
     if (error && typeof error === "object" && "digest" in error && String((error as { digest: unknown }).digest).startsWith("NEXT_")) throw error;
     if (error instanceof BusinessError) return { ok: false, error: error.message, stamp: Date.now() };
-    const ref = logError(error, source, { userType: opts.userType ?? null, userId: opts.userId ?? null });
+    const ref = await logError(error, source, { userType: opts.userType ?? null, userId: opts.userId ?? null });
     if (opts.cart) {
       try {
-        snapshotCart(opts.cart, `action-failure:${source}`);
+        await snapshotCart(opts.cart, `action-failure:${source}`);
       } catch {
         /* snapshot has its own file fallback */
       }

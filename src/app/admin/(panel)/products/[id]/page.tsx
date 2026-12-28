@@ -17,12 +17,12 @@ export default async function ProductEdit({ params, searchParams }: { params: Pr
   const { id } = await params;
   const sp = await searchParams;
   const isNew = id === "new";
-  const p = isNew ? null : (db().prepare("SELECT * FROM products WHERE id = ?").get(Number(id)) as Row | undefined);
+  const p = isNew ? null : (await db().prepare("SELECT * FROM products WHERE id = ?").get(Number(id)) as Row | undefined);
   if (!isNew && !p) notFound();
-  const tree = categoryTree(true);
-  const variants = p ? (db().prepare("SELECT * FROM product_variants WHERE product_id = ? ORDER BY colour, uk_size, size_label").all(p.id) as { id: number; sku: string; colour: string; colour_hex: string | null; size_label: string | null; material: string | null; status: string }[]) : [];
-  const stock = getStockMap(variants.map((v) => v.id));
-  const images = p ? (db().prepare("SELECT * FROM product_images WHERE product_id = ? ORDER BY sort_order").all(p.id) as { id: number; url: string; alt: string }[]) : [];
+  const tree = await categoryTree(true);
+  const variants = p ? (await db().prepare("SELECT * FROM product_variants WHERE product_id = ? ORDER BY colour, uk_size, size_label").all(p.id) as { id: number; sku: string; colour: string; colour_hex: string | null; size_label: string | null; material: string | null; status: string }[]) : [];
+  const stock = await getStockMap(variants.map((v) => v.id));
+  const images = p ? (await db().prepare("SELECT * FROM product_images WHERE product_id = ? ORDER BY sort_order").all(p.id) as { id: number; url: string; alt: string }[]) : [];
   const back = isNew ? "/admin/products/new" : `/admin/products/${id}`;
   const money = (v: number | null | undefined) => (v == null ? "" : (v / 100).toFixed(2));
 

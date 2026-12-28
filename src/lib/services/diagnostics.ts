@@ -47,7 +47,7 @@ export function fileLog(record: Record<string, unknown>) {
   return file;
 }
 
-export function logDiagnostic(input: DiagnosticInput): string {
+export async function logDiagnostic(input: DiagnosticInput): Promise<string> {
   const reference = `ERR-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
   const record = {
     reference,
@@ -62,7 +62,7 @@ export function logDiagnostic(input: DiagnosticInput): string {
     created_at: nowIso(),
   };
   try {
-    db()
+    await db()
       .prepare(
         `INSERT INTO diagnostic_logs (reference, level, source, message, stack, context, user_type, user_id, path, created_at)
          VALUES (@reference, @level, @source, @message, @stack, @context, @user_type, @user_id, @path, @created_at)`,
@@ -80,7 +80,7 @@ export function logDiagnostic(input: DiagnosticInput): string {
   return reference;
 }
 
-export function logError(error: unknown, source: string, extra: Omit<DiagnosticInput, "source" | "message" | "stack"> = {}): string {
+export async function logError(error: unknown, source: string, extra: Omit<DiagnosticInput, "source" | "message" | "stack"> = {}): Promise<string> {
   const err = error instanceof Error ? error : new Error(String(error));
-  return logDiagnostic({ ...extra, source, message: err.message, stack: err.stack ?? null });
+  return await logDiagnostic({ ...extra, source, message: err.message, stack: err.stack ?? null });
 }

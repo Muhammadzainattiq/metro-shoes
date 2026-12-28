@@ -9,10 +9,10 @@ import { loyaltyTierFor, type LoyaltyTier } from "@/lib/pricing";
  * rate on the order date (stored on the order as goods_total_pkr_equiv);
  * refunded value is deducted at the same rate.
  */
-export function twelveMonthSpendPkr(customerId: number, now = new Date()): number {
+export async function twelveMonthSpendPkr(customerId: number, now = new Date()): Promise<number> {
   const since = new Date(now);
   since.setFullYear(since.getFullYear() - 1);
-  const rows = db()
+  const rows = await db()
     .prepare(
       `SELECT goods_total_pkr_equiv, refunded_total, currency, exchange_rate4, order_total
          FROM orders
@@ -33,10 +33,10 @@ export function twelveMonthSpendPkr(customerId: number, now = new Date()): numbe
   return total;
 }
 
-export function customerLoyalty(customerId: number | null | undefined): { tier: LoyaltyTier; bp: number; spendPkr: number; nextTier: { tier: LoyaltyTier; needPkr: number } | null } {
+export async function customerLoyalty(customerId: number | null | undefined): Promise<{ tier: LoyaltyTier; bp: number; spendPkr: number; nextTier: { tier: LoyaltyTier; needPkr: number } | null }> {
   if (!customerId) return { tier: "BRONZE", bp: 0, spendPkr: 0, nextTier: null };
-  const s = getSettings();
-  const spendPkr = twelveMonthSpendPkr(customerId);
+  const s = await getSettings();
+  const spendPkr = await twelveMonthSpendPkr(customerId);
   const { tier, bp } = loyaltyTierFor(spendPkr, s);
   const nextTier =
     tier === "BRONZE"

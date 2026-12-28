@@ -2,8 +2,8 @@ import { sizeGuide, formatUk } from "@/lib/services/catalogue";
 
 export const metadata = { title: "Size Guide" };
 
-export default function SizeGuidePage() {
-  const rows = sizeGuide();
+export default async function SizeGuidePage() {
+  const rows = await sizeGuide();
   return (
     <section className="container-lux max-w-3xl py-16">
       <p className="eyebrow">Fit &amp; Sizing</p>

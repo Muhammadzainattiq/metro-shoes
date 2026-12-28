@@ -8,7 +8,7 @@ export const metadata = { title: "Business rules" };
 export default async function SettingsAdmin({ searchParams }: { searchParams: SP }) {
   await requireStaff(["ADMIN"]);
   const sp = await searchParams;
-  const s = getSettings();
+  const s = await getSettings();
   const keys = Object.keys(DEFAULT_SETTINGS) as (keyof BusinessSettings)[];
   return (
     <div className="max-w-5xl">

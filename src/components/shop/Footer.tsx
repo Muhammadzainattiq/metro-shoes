@@ -7,7 +7,7 @@ import { NewsletterForm } from "./NewsletterForm";
 import { RegionSelect } from "./RegionSelect";
 
 export async function Footer() {
-  const [tree, ctx] = await Promise.all([categoryTree(), getShopContext()]);
+  const [tree, ctx] = await Promise.all([await categoryTree(), getShopContext()]);
   return (
     <footer className="no-print mt-24 bg-noir text-ivory/85">
       <div className="container-lux grid gap-12 py-16 md:grid-cols-[1.4fr_1fr_1fr_1fr]">

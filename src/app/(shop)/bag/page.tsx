@@ -16,10 +16,10 @@ export const metadata = { title: "Shopping Bag" };
 
 export default async function BagPage() {
   const [ctx, customer, identity] = await Promise.all([getShopContext(), getCustomer(), readCartIdentity()]);
-  const s = getSettings();
+  const s = await getSettings();
   // A3: stock and prices are re-checked every time the bag is viewed.
-  const { lines, notices } = reconcileCart(identity, ctx.price);
-  const loyalty = customerLoyalty(customer?.id);
+  const { lines, notices } = await reconcileCart(identity, ctx.price);
+  const loyalty = await customerLoyalty(customer?.id);
   const quote =
     lines.length > 0
       ? priceOrder(

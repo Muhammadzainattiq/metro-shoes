@@ -54,9 +54,9 @@ export interface ReturnRow {
   staff_notes: string | null;
 }
 
-export const returnsForOrder = (orderId: number) => db().prepare("SELECT * FROM returns WHERE order_id = ? ORDER BY id").all(orderId) as ReturnRow[];
-export const returnItems = (returnId: number) =>
-  db()
+export const returnsForOrder = async (orderId: number) => await db().prepare("SELECT * FROM returns WHERE order_id = ? ORDER BY id").all(orderId) as ReturnRow[];
+export const returnItems = async (returnId: number) =>
+  await db()
     .prepare("SELECT ri.*, oi.product_name, oi.sku, oi.colour, oi.size_label, oi.is_sale, oi.unit_price, oi.quantity AS ordered_qty, oi.line_discount, oi.variant_id, oi.image FROM return_items ri JOIN order_items oi ON oi.id = ri.order_item_id WHERE ri.return_id = ?")
     .all(returnId) as {
     id: number;
@@ -76,22 +76,22 @@ export const returnItems = (returnId: number) =>
     image: string | null;
   }[];
 
-export function returnWindowEnds(deliveredAt: string) {
-  return addDays(new Date(deliveredAt), getSettings().returnWindowDays);
+export async function returnWindowEnds(deliveredAt: string) {
+  return addDays(new Date(deliveredAt), (await getSettings()).returnWindowDays);
 }
 
-export function returnEligibility(orderId: number, customerId: number): { ok: true } | { ok: false; reason: string } {
-  const order = getOrderById(orderId);
+export async function returnEligibility(orderId: number, customerId: number): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const order = await getOrderById(orderId);
   if (!order || order.customer_id !== customerId) return { ok: false, reason: "Order not found." };
   if (order.status !== "DELIVERED") return { ok: false, reason: `Returns can be requested for delivered orders only (this order is ${STATUS_LABEL[order.status].toLowerCase()}).` };
-  if (!order.delivered_at || returnWindowEnds(order.delivered_at) < new Date())
-    return { ok: false, reason: `The ${getSettings().returnWindowDays}-day return window for this order has closed.` };
-  const returnable = orderItems(orderId).filter((i) => i.is_returnable && i.quantity - i.returned_qty > 0);
+  if (!order.delivered_at || await returnWindowEnds(order.delivered_at) < new Date())
+    return { ok: false, reason: `The ${(await getSettings()).returnWindowDays}-day return window for this order has closed.` };
+  const returnable = (await orderItems(orderId)).filter((i) => i.is_returnable && i.quantity - i.returned_qty > 0);
   if (returnable.length === 0) return { ok: false, reason: "No items in this order can be returned." };
   return { ok: true };
 }
 
-export function requestReturn(input: {
+export async function requestReturn(input: {
   orderId: number;
   customerId: number;
   actor: Actor;
@@ -101,14 +101,14 @@ export function requestReturn(input: {
   salePreference?: "EXCHANGE" | "STORE_CREDIT" | null;
   confirmedCondition: boolean;
 }) {
-  const elig = returnEligibility(input.orderId, input.customerId);
+  const elig = await returnEligibility(input.orderId, input.customerId);
   if (!elig.ok) throw new BusinessError(elig.reason);
   if (!REASON_LABEL[input.reasonCode]) throw new BusinessError("Choose a reason for the return.");
   if (input.reasonText.trim().length < 5) throw new BusinessError("Please tell us a little more about the reason for your return.");
   if (!input.confirmedCondition) throw new BusinessError("Please confirm the items are unworn and in their original packaging.");
   const chosen = input.items.filter((i) => i.quantity > 0);
   if (chosen.length === 0) throw new BusinessError("Choose at least one item to return.");
-  const items = orderItems(input.orderId);
+  const items = await orderItems(input.orderId);
   let hasSale = false;
   for (const c of chosen) {
     const it = items.find((i) => i.id === c.orderItemId);
@@ -119,18 +119,18 @@ export function requestReturn(input: {
   }
   if (hasSale && !input.salePreference) throw new BusinessError("Sale items can be exchanged or refunded as store credit only – please choose one.");
 
-  return tx(() => {
-    const order = getOrderById(input.orderId)!;
+  return await tx(async () => {
+    const order = (await getOrderById(input.orderId))!;
     assertTransition(order, "RETURN_REQUESTED", input.actor);
     const id = Number(
-      db()
+      (await db()
         .prepare("INSERT INTO returns (order_id, customer_id, status, reason_code, reason_text, sale_item_preference, requested_at) VALUES (?, ?, 'REQUESTED', ?, ?, ?, ?)")
-        .run(input.orderId, input.customerId, input.reasonCode, input.reasonText.trim(), hasSale ? input.salePreference : null, nowIso()).lastInsertRowid,
+        .run(input.orderId, input.customerId, input.reasonCode, input.reasonText.trim(), hasSale ? input.salePreference : null, nowIso())).lastInsertRowid,
     );
-    for (const c of chosen) db().prepare("INSERT INTO return_items (return_id, order_item_id, quantity) VALUES (?, ?, ?)").run(id, c.orderItemId, c.quantity);
-    setStatus(order, "RETURN_REQUESTED", input.actor, `Return requested: ${REASON_LABEL[input.reasonCode]} – ${input.reasonText.trim()}`);
-    staffAlert("RETURN", `Return requested for ${order.order_number}: ${REASON_LABEL[input.reasonCode]}.`, { orderId: order.id });
-    notifyCustomer({
+    for (const c of chosen) await db().prepare("INSERT INTO return_items (return_id, order_item_id, quantity) VALUES (?, ?, ?)").run(id, c.orderItemId, c.quantity);
+    await setStatus(order, "RETURN_REQUESTED", input.actor, `Return requested: ${REASON_LABEL[input.reasonCode]} – ${input.reasonText.trim()}`);
+    await staffAlert("RETURN", `Return requested for ${order.order_number}: ${REASON_LABEL[input.reasonCode]}.`, { orderId: order.id });
+    await notifyCustomer({
       customerId: input.customerId,
       orderId: order.id,
       subject: `Return requested for ${order.order_number}`,
@@ -141,27 +141,27 @@ export function requestReturn(input: {
   });
 }
 
-function setStatus(order: { id: number; status: OrderStatus; customer_id: number; order_number: string }, to: OrderStatus, actor: Actor, note: string) {
-  db()
+async function setStatus(order: { id: number; status: OrderStatus; customer_id: number; order_number: string }, to: OrderStatus, actor: Actor, note: string) {
+  await db()
     .prepare("INSERT INTO order_status_history (order_id, from_status, to_status, actor_type, actor_id, actor_label, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(order.id, order.status, to, actor.type, actor.id, actor.label, note, nowIso());
-  db().prepare("UPDATE orders SET status = ?, status_changed_at = ? WHERE id = ?").run(to, nowIso(), order.id);
+  await db().prepare("UPDATE orders SET status = ?, status_changed_at = ? WHERE id = ?").run(to, nowIso(), order.id);
 }
 
 /** Warehouse: record the condition of each returned item; restock resellable items only. */
-export function receiveReturn(returnId: number, conditions: Record<number, ItemCondition>, actor: Actor, role: StaffRole, notes?: string) {
-  return tx(() => {
-    const ret = db().prepare("SELECT * FROM returns WHERE id = ?").get(returnId) as ReturnRow | undefined;
+export async function receiveReturn(returnId: number, conditions: Record<number, ItemCondition>, actor: Actor, role: StaffRole, notes?: string) {
+  return await tx(async () => {
+    const ret = await db().prepare("SELECT * FROM returns WHERE id = ?").get(returnId) as ReturnRow | undefined;
     if (!ret || ret.status !== "REQUESTED") throw new BusinessError("This return is not awaiting receipt.");
-    const order = getOrderById(ret.order_id)!;
+    const order = (await getOrderById(ret.order_id))!;
     assertTransition(order, "RETURN_RECEIVED", actor, role);
-    for (const item of returnItems(returnId)) {
+    for (const item of await returnItems(returnId)) {
       const condition = conditions[item.id];
       if (!condition || !CONDITION_LABEL[condition]) throw new BusinessError(`Record the condition of ${item.product_name}.`);
       const restock = condition === "RESELLABLE";
-      db().prepare("UPDATE return_items SET condition = ?, restocked = ? WHERE id = ?").run(condition, restock ? 1 : 0, item.id);
+      await db().prepare("UPDATE return_items SET condition = ?, restocked = ? WHERE id = ?").run(condition, restock ? 1 : 0, item.id);
       if (restock)
-        applyMovement({
+        await applyMovement({
           variantId: item.variant_id,
           type: "RETURN_RESTOCKED",
           onHandChange: item.quantity,
@@ -172,9 +172,9 @@ export function receiveReturn(returnId: number, conditions: Record<number, ItemC
           actor,
         });
     }
-    db().prepare("UPDATE returns SET status = 'RECEIVED', received_at = ?, received_by = ?, staff_notes = ? WHERE id = ?").run(nowIso(), actor.label, notes?.trim() || null, returnId);
-    setStatus(order, "RETURN_RECEIVED", actor, "Return received; conditions recorded");
-    notifyCustomer({
+    await db().prepare("UPDATE returns SET status = 'RECEIVED', received_at = ?, received_by = ?, staff_notes = ? WHERE id = ?").run(nowIso(), actor.label, notes?.trim() || null, returnId);
+    await setStatus(order, "RETURN_RECEIVED", actor, "Return received; conditions recorded");
+    await notifyCustomer({
       customerId: order.customer_id,
       orderId: order.id,
       subject: `We have received your return for ${order.order_number}`,
@@ -193,11 +193,11 @@ export interface RefundPlan {
 }
 
 /** Work out the refund for a received return. Amounts are what the customer actually paid (after discounts). */
-export function planRefund(returnId: number): RefundPlan {
-  const ret = db().prepare("SELECT * FROM returns WHERE id = ?").get(returnId) as ReturnRow;
-  const order = getOrderById(ret.order_id)!;
+export async function planRefund(returnId: number): Promise<RefundPlan> {
+  const ret = await db().prepare("SELECT * FROM returns WHERE id = ?").get(returnId) as ReturnRow;
+  const order = (await getOrderById(ret.order_id))!;
   const plan: RefundPlan = { original: 0, storeCredit: 0, exchange: 0, delivery: 0, lines: [] };
-  for (const it of returnItems(returnId)) {
+  for (const it of await returnItems(returnId)) {
     const paidPerUnit = it.unit_price - Math.floor(it.line_discount / Math.max(1, it.ordered_qty));
     const amount = paidPerUnit * it.quantity;
     if (it.condition === "DAMAGED" || it.condition === "WORN") {
@@ -214,44 +214,44 @@ export function planRefund(returnId: number): RefundPlan {
       plan.lines.push({ name: it.product_name, qty: it.quantity, amount, route: "ORIGINAL", why: "Full-price item – refund to original payment method" });
     }
   }
-  const alreadyRefundedDelivery = (db().prepare("SELECT COALESCE(SUM(refund_delivery),0) n FROM returns WHERE order_id = ? AND id <> ?").get(order.id, returnId) as { n: number }).n;
+  const alreadyRefundedDelivery = (await db().prepare("SELECT COALESCE(SUM(refund_delivery),0) n FROM returns WHERE order_id = ? AND id <> ?").get(order.id, returnId) as { n: number }).n;
   if ((ret.reason_code === "FAULTY" || ret.reason_code === "INCORRECT_ITEM") && alreadyRefundedDelivery === 0 && plan.lines.some((l) => l.route !== "NONE")) {
     plan.delivery = order.delivery_fee;
   }
   return plan;
 }
 
-export function completeRefund(returnId: number, actor: Actor, role: StaffRole) {
-  return tx(() => {
-    const ret = db().prepare("SELECT * FROM returns WHERE id = ?").get(returnId) as ReturnRow | undefined;
+export async function completeRefund(returnId: number, actor: Actor, role: StaffRole) {
+  return await tx(async () => {
+    const ret = await db().prepare("SELECT * FROM returns WHERE id = ?").get(returnId) as ReturnRow | undefined;
     if (!ret || ret.status !== "RECEIVED") throw new BusinessError("The return must be received and inspected before it is refunded.");
-    const order = getOrderById(ret.order_id)!;
+    const order = (await getOrderById(ret.order_id))!;
     assertTransition(order, "REFUNDED", actor, role);
-    const plan = planRefund(returnId);
+    const plan = await planRefund(returnId);
     const toOriginal = plan.original + plan.delivery;
     if (toOriginal > 0) {
-      if (order.payment_method === "CARD") refundCard(order.id, toOriginal, order.currency, actor.label);
-      else recordPayment({ orderId: order.id, kind: "REFUND", method: order.payment_method, amount: toOriginal, currency: order.currency, recordedBy: actor.label, reference: "Refund by bank transfer to customer" });
+      if (order.payment_method === "CARD") await refundCard(order.id, toOriginal, order.currency, actor.label);
+      else await recordPayment({ orderId: order.id, kind: "REFUND", method: order.payment_method, amount: toOriginal, currency: order.currency, recordedBy: actor.label, reference: "Refund by bank transfer to customer" });
     }
     if (plan.storeCredit > 0) {
-      db()
+      await db()
         .prepare("INSERT INTO store_credit_ledger (customer_id, currency, amount, reason, return_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
         .run(order.customer_id, order.currency, plan.storeCredit, `Store credit for returned sale items (${order.order_number})`, returnId, nowIso());
-      recordPayment({ orderId: order.id, kind: "STORE_CREDIT", method: "STORE_CREDIT", amount: plan.storeCredit, currency: order.currency, recordedBy: actor.label, simulated: false });
+      await recordPayment({ orderId: order.id, kind: "STORE_CREDIT", method: "STORE_CREDIT", amount: plan.storeCredit, currency: order.currency, recordedBy: actor.label, simulated: false });
     }
-    for (const it of returnItems(returnId)) db().prepare("UPDATE order_items SET returned_qty = returned_qty + ? WHERE id = ?").run(it.quantity, it.order_item_id);
-    db()
+    for (const it of await returnItems(returnId)) await db().prepare("UPDATE order_items SET returned_qty = returned_qty + ? WHERE id = ?").run(it.quantity, it.order_item_id);
+    await db()
       .prepare("UPDATE returns SET status = 'REFUNDED', refund_original = ?, refund_store_credit = ?, refund_delivery = ?, refunded_at = ? WHERE id = ?")
       .run(plan.original, plan.storeCredit, plan.delivery, nowIso(), returnId);
     const goodsRefunded = plan.original + plan.storeCredit + plan.exchange;
-    db().prepare("UPDATE orders SET refunded_total = refunded_total + ?, payment_status = CASE WHEN ? > 0 THEN 'PARTIALLY_REFUNDED' ELSE payment_status END WHERE id = ?").run(goodsRefunded, toOriginal, order.id);
-    setStatus(order, "REFUNDED", actor, `Refund: ${formatMoney(toOriginal, order.currency)} to original payment${plan.storeCredit ? `, ${formatMoney(plan.storeCredit, order.currency)} store credit` : ""}${plan.exchange ? `, exchange worth ${formatMoney(plan.exchange, order.currency)}` : ""}`);
+    await db().prepare("UPDATE orders SET refunded_total = refunded_total + ?, payment_status = CASE WHEN ? > 0 THEN 'PARTIALLY_REFUNDED' ELSE payment_status END WHERE id = ?").run(goodsRefunded, toOriginal, order.id);
+    await setStatus(order, "REFUNDED", actor, `Refund: ${formatMoney(toOriginal, order.currency)} to original payment${plan.storeCredit ? `, ${formatMoney(plan.storeCredit, order.currency)} store credit` : ""}${plan.exchange ? `, exchange worth ${formatMoney(plan.exchange, order.currency)}` : ""}`);
     const parts = [
       toOriginal ? `${formatMoney(toOriginal, order.currency)} refunded to your original payment method${plan.delivery ? " (including delivery, as the item was faulty or incorrect)" : ""}` : null,
       plan.storeCredit ? `${formatMoney(plan.storeCredit, order.currency)} added to your account as store credit` : null,
       plan.exchange ? `an exchange worth ${formatMoney(plan.exchange, order.currency)} – our team will contact you to arrange your replacement` : null,
     ].filter(Boolean);
-    notifyCustomer({
+    await notifyCustomer({
       customerId: order.customer_id,
       orderId: order.id,
       subject: `Refund processed for ${order.order_number}`,
@@ -262,21 +262,21 @@ export function completeRefund(returnId: number, actor: Actor, role: StaffRole) 
   });
 }
 
-export function rejectReturn(returnId: number, reason: string, actor: Actor, role: StaffRole) {
+export async function rejectReturn(returnId: number, reason: string, actor: Actor, role: StaffRole) {
   if (reason.trim().length < 5) throw new BusinessError("Give the customer a reason for rejecting the return.");
-  return tx(() => {
-    const ret = db().prepare("SELECT * FROM returns WHERE id = ?").get(returnId) as ReturnRow | undefined;
+  return await tx(async () => {
+    const ret = await db().prepare("SELECT * FROM returns WHERE id = ?").get(returnId) as ReturnRow | undefined;
     if (!ret || ret.status !== "REQUESTED") throw new BusinessError("Only requested returns can be rejected.");
-    const order = getOrderById(ret.order_id)!;
+    const order = (await getOrderById(ret.order_id))!;
     assertTransition(order, "DELIVERED", actor, role);
-    db().prepare("UPDATE returns SET status = 'REJECTED', staff_notes = ? WHERE id = ?").run(reason.trim(), returnId);
-    setStatus(order, "DELIVERED", actor, `Return rejected: ${reason.trim()}`);
-    notifyCustomer({ customerId: order.customer_id, orderId: order.id, subject: `Return update for ${order.order_number}`, email: `We are unable to accept this return: ${reason.trim()}`, sms: `Return for ${order.order_number} not accepted. See email.` });
+    await db().prepare("UPDATE returns SET status = 'REJECTED', staff_notes = ? WHERE id = ?").run(reason.trim(), returnId);
+    await setStatus(order, "DELIVERED", actor, `Return rejected: ${reason.trim()}`);
+    await notifyCustomer({ customerId: order.customer_id, orderId: order.id, subject: `Return update for ${order.order_number}`, email: `We are unable to accept this return: ${reason.trim()}`, sms: `Return for ${order.order_number} not accepted. See email.` });
   });
 }
 
-export function listReturns(status?: string) {
-  return db()
+export async function listReturns(status?: string) {
+  return await db()
     .prepare(
       `SELECT r.*, o.order_number, o.currency, c.full_name AS customer_name FROM returns r JOIN orders o ON o.id = r.order_id JOIN customers c ON c.id = r.customer_id
        ${status ? "WHERE r.status = ?" : ""} ORDER BY r.requested_at DESC`,
@@ -284,6 +284,6 @@ export function listReturns(status?: string) {
     .all(...(status ? [status] : [])) as (ReturnRow & { order_number: string; currency: "PKR" | "GBP"; customer_name: string })[];
 }
 
-export function storeCreditBalance(customerId: number) {
-  return db().prepare("SELECT currency, SUM(amount) AS amount FROM store_credit_ledger WHERE customer_id = ? GROUP BY currency").all(customerId) as { currency: "PKR" | "GBP"; amount: number }[];
+export async function storeCreditBalance(customerId: number) {
+  return await db().prepare("SELECT currency, SUM(amount) AS amount FROM store_credit_ledger WHERE customer_id = ? GROUP BY currency").all(customerId) as { currency: "PKR" | "GBP"; amount: number }[];
 }

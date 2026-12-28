@@ -12,8 +12,8 @@ export const metadata = { title: "Addresses" };
 export default async function AddressesPage({ searchParams }: { searchParams: Promise<{ new?: string; edit?: string; next?: string; saved?: string }> }) {
   const c = await requireCustomer("/account/addresses");
   const sp = await searchParams;
-  const list = listAddresses(c.id);
-  const max = getSettings().maxAddresses;
+  const list = await listAddresses(c.id);
+  const max = (await getSettings()).maxAddresses;
   const editing = sp.edit ? list.find((a) => String(a.id) === sp.edit) : undefined;
   const showForm = !!editing || (sp.new && list.length < max);
   const next = sp.next ? safeNext(sp.next, "/account/addresses") : undefined;

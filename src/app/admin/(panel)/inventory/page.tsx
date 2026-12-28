@@ -11,10 +11,10 @@ export const metadata = { title: "Inventory" };
 export default async function InventoryAdmin({ searchParams }: { searchParams: SP }) {
   const staff = await requireStaff();
   const sp = await searchParams;
-  const s = getSettings();
+  const s = await getSettings();
   const low = sp.low === "1";
-  const rows = inventoryList(sp.q?.trim(), low, s.lowStockThreshold);
-  const reorder = low ? new Map(reorderReport().map((r) => [r.variantId, r.sold30])) : null;
+  const rows = await inventoryList(sp.q?.trim(), low, s.lowStockThreshold);
+  const reorder = low ? new Map((await reorderReport()).map((r) => [r.variantId, r.sold30])) : null;
   const back = `/admin/inventory${low ? "?low=1" : ""}`;
   return (
     <div>

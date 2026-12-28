@@ -17,10 +17,10 @@ const ALERT_TONE: Record<string, string> = { NEW_ORDER: "badge-gold", LOW_STOCK:
 export default async function Dashboard({ searchParams }: { searchParams: SP }) {
   const staff = await requireStaff();
   const sp = await searchParams;
-  const m = dashboardMetrics();
-  const job = lastJobRun();
+  const m = await dashboardMetrics();
+  const job = await lastJobRun();
   const rate = await getActiveRate();
-  const feed = alerts(25);
+  const feed = await alerts(25);
   const pkr = (v: number) => formatMoney(v, "PKR");
   const pkrShort = (v: number) => `Rs ${Math.round(v / 100).toLocaleString("en-GB")}`;
   const count = (s: string) => m.byStatus.find((b) => b.status === s)?.count ?? 0;

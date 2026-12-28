@@ -34,17 +34,17 @@ export interface ActiveRate extends RateRow {
 
 const ageHours = (iso: string, now: Date) => (now.getTime() - new Date(iso).getTime()) / 3_600_000;
 
-function latestReal(): RateRow | undefined {
-  return db().prepare("SELECT * FROM exchange_rates WHERE kind IN ('LIVE','MANUAL') ORDER BY fetched_at DESC, id DESC LIMIT 1").get() as RateRow | undefined;
+async function latestReal(): Promise<RateRow | undefined> {
+  return await db().prepare("SELECT * FROM exchange_rates WHERE kind IN ('LIVE','MANUAL') ORDER BY fetched_at DESC, id DESC LIMIT 1").get() as RateRow | undefined;
 }
 
-function lastAttempt(): string | null {
-  const r = db().prepare("SELECT last_run_at FROM job_runs WHERE name = 'rate-fetch-attempt'").get() as { last_run_at: string } | undefined;
+async function lastAttempt(): Promise<string | null> {
+  const r = await db().prepare("SELECT last_run_at FROM job_runs WHERE name = 'rate-fetch-attempt'").get() as { last_run_at: string } | undefined;
   return r?.last_run_at ?? null;
 }
 
-function markAttempt(result: string) {
-  db()
+async function markAttempt(result: string) {
+  await db()
     .prepare(
       "INSERT INTO job_runs (name, last_run_at, last_result) VALUES ('rate-fetch-attempt', ?, ?) ON CONFLICT(name) DO UPDATE SET last_run_at = excluded.last_run_at, last_result = excluded.last_result",
     )
@@ -61,15 +61,15 @@ export async function fetchLiveRate(): Promise<RateRow | null> {
     if (json.result !== "success" || typeof pkr !== "number" || !(pkr > 50 && pkr < 5000)) throw new Error("Rate API returned no usable PKR rate");
     const rate4 = Math.round(pkr * 10_000);
     const id = Number(
-      db()
+      (await db()
         .prepare("INSERT INTO exchange_rates (rate4, source, kind, fetched_at, created_by) VALUES (?, ?, 'LIVE', ?, 'system')")
-        .run(rate4, `LIVE: open.er-api.com (published ${json.time_last_update_utc ?? "n/a"})`, nowIso()).lastInsertRowid,
+        .run(rate4, `LIVE: open.er-api.com (published ${json.time_last_update_utc ?? "n/a"})`, nowIso())).lastInsertRowid,
     );
-    markAttempt("ok");
-    return db().prepare("SELECT * FROM exchange_rates WHERE id = ?").get(id) as RateRow;
+    await markAttempt("ok");
+    return await db().prepare("SELECT * FROM exchange_rates WHERE id = ?").get(id) as RateRow;
   } catch (e) {
-    markAttempt(e instanceof Error ? e.message : "failed");
-    logDiagnostic({ level: "WARN", source: "exchange-rate", message: `Live exchange rate unavailable: ${e instanceof Error ? e.message : e}` });
+    await markAttempt(e instanceof Error ? e.message : "failed");
+    await logDiagnostic({ level: "WARN", source: "exchange-rate", message: `Live exchange rate unavailable: ${e instanceof Error ? e.message : e}` });
     return null;
   }
 }
@@ -80,11 +80,11 @@ export async function fetchLiveRate(): Promise<RateRow | null> {
  */
 export async function getActiveRate(opts: { allowFetch?: boolean; now?: Date } = {}): Promise<ActiveRate | null> {
   const now = opts.now ?? new Date();
-  const s = getSettings();
-  let real = latestReal();
+  const s = await getSettings();
+  let real = await latestReal();
 
   if (!real || ageHours(real.fetched_at, now) >= s.rateRefreshHours) {
-    const last = lastAttempt();
+    const last = await lastAttempt();
     const mayTry = opts.allowFetch !== false && (!last || now.getTime() - new Date(last).getTime() > 10 * 60_000);
     if (mayTry) real = (await fetchLiveRate()) ?? real;
   }
@@ -102,14 +102,14 @@ export async function getActiveRate(opts: { allowFetch?: boolean; now?: Date } =
   }
 
   if (s.demoRateEnabled) {
-    let demo = db().prepare("SELECT * FROM exchange_rates WHERE kind = 'DEMO' AND rate4 = ? ORDER BY id DESC LIMIT 1").get(s.demoRate4) as RateRow | undefined;
+    let demo = await db().prepare("SELECT * FROM exchange_rates WHERE kind = 'DEMO' AND rate4 = ? ORDER BY id DESC LIMIT 1").get(s.demoRate4) as RateRow | undefined;
     if (!demo) {
       const id = Number(
-        db()
+        (await db()
           .prepare("INSERT INTO exchange_rates (rate4, source, kind, fetched_at, created_by) VALUES (?, 'DEMONSTRATION RATE (not live) – configured in admin settings', 'DEMO', ?, 'system')")
-          .run(s.demoRate4, nowIso()).lastInsertRowid,
+          .run(s.demoRate4, nowIso())).lastInsertRowid,
       );
-      demo = db().prepare("SELECT * FROM exchange_rates WHERE id = ?").get(id) as RateRow;
+      demo = await db().prepare("SELECT * FROM exchange_rates WHERE id = ?").get(id) as RateRow;
     }
     return {
       ...demo,
@@ -121,15 +121,15 @@ export async function getActiveRate(opts: { allowFetch?: boolean; now?: Date } =
   return null;
 }
 
-export function setManualRate(rate: number, actorLabel: string) {
+export async function setManualRate(rate: number, actorLabel: string) {
   if (!(rate > 50 && rate < 5000)) throw new BusinessError("Enter a rate between 50 and 5,000 PKR per £1.");
-  db()
+  await db()
     .prepare("INSERT INTO exchange_rates (rate4, source, kind, fetched_at, created_by) VALUES (?, ?, 'MANUAL', ?, ?)")
     .run(Math.round(rate * 10_000), `MANUAL: entered by ${actorLabel}`, nowIso(), actorLabel);
 }
 
-export function rateHistory(limit = 30): RateRow[] {
-  return db().prepare("SELECT * FROM exchange_rates ORDER BY fetched_at DESC, id DESC LIMIT ?").all(limit) as RateRow[];
+export async function rateHistory(limit = 30): Promise<RateRow[]> {
+  return await db().prepare("SELECT * FROM exchange_rates ORDER BY fetched_at DESC, id DESC LIMIT ?").all(limit) as RateRow[];
 }
 
 // ---------------------------------------------------------------------------
@@ -145,30 +145,30 @@ export interface RateLock {
   expires_at: string;
 }
 
-export function getValidLock(customerId: number, now = new Date()): RateLock | null {
+export async function getValidLock(customerId: number, now = new Date()): Promise<RateLock | null> {
   return (
-    (db()
+    (await db()
       .prepare("SELECT * FROM checkout_locks WHERE customer_id = ? AND used_at IS NULL AND expires_at > ? ORDER BY id DESC LIMIT 1")
       .get(customerId, nowIso(now)) as RateLock | undefined) ?? null
   );
 }
 
-export function createLock(customerId: number, rate: ActiveRate, now = new Date()): RateLock {
-  const minutes = getSettings().rateLockMinutes;
+export async function createLock(customerId: number, rate: ActiveRate, now = new Date()): Promise<RateLock> {
+  const minutes = (await getSettings()).rateLockMinutes;
   const id = Number(
-    db()
+    (await db()
       .prepare("INSERT INTO checkout_locks (customer_id, rate_id, rate4, locked_at, expires_at) VALUES (?, ?, ?, ?, ?)")
-      .run(customerId, rate.id, rate.rate4, nowIso(now), nowIso(addMinutes(now, minutes))).lastInsertRowid,
+      .run(customerId, rate.id, rate.rate4, nowIso(now), nowIso(addMinutes(now, minutes)))).lastInsertRowid,
   );
-  return db().prepare("SELECT * FROM checkout_locks WHERE id = ?").get(id) as RateLock;
+  return await db().prepare("SELECT * FROM checkout_locks WHERE id = ?").get(id) as RateLock;
 }
 
 /** Find or create the customer's 30-minute lock. */
 export async function ensureLock(customerId: number): Promise<{ lock: RateLock; rate: ActiveRate } | null> {
-  const existing = getValidLock(customerId);
+  const existing = await getValidLock(customerId);
   const rate = await getActiveRate();
   if (existing) {
-    const row = db().prepare("SELECT * FROM exchange_rates WHERE id = ?").get(existing.rate_id) as RateRow;
+    const row = await db().prepare("SELECT * FROM exchange_rates WHERE id = ?").get(existing.rate_id) as RateRow;
     const kind = row.kind === "DEMO" ? "DEMO" : "CURRENT";
     return {
       lock: existing,
@@ -176,11 +176,11 @@ export async function ensureLock(customerId: number): Promise<{ lock: RateLock; 
     };
   }
   if (!rate) return null;
-  return { lock: createLock(customerId, rate), rate };
+  return { lock: await createLock(customerId, rate), rate };
 }
 
-export function markLockUsed(lockId: number) {
-  db().prepare("UPDATE checkout_locks SET used_at = ? WHERE id = ?").run(nowIso(), lockId);
+export async function markLockUsed(lockId: number) {
+  await db().prepare("UPDATE checkout_locks SET used_at = ? WHERE id = ?").run(nowIso(), lockId);
 }
 
-export const rateStaleAfter = (iso: string) => nowIso(addHours(new Date(iso), getSettings().rateRefreshHours));
+export const rateStaleAfter = async (iso: string) => nowIso(addHours(new Date(iso), (await getSettings()).rateRefreshHours));

@@ -14,8 +14,8 @@ export async function placeOrderAction(_prev: FormState, formData: FormData): Pr
   let orderNumber: string | null = null;
   const result = await guard(
     "checkout.placeOrder",
-    () => {
-      const res = placeOrder({
+    async () => {
+      const res = await placeOrder({
         customerId: customer.id,
         actor: customerActor(customer),
         addressId: formInt(formData, "addressId"),

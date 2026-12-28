@@ -3,8 +3,8 @@ import { formatMoney } from "@/lib/money";
 
 export const metadata = { title: "Delivery & Returns" };
 
-export default function DeliveryPage() {
-  const s = getSettings();
+export default async function DeliveryPage() {
+  const s = await getSettings();
   const band = (bands: { belowMinor: number; feeMinor: number }[], cur: "PKR" | "GBP") => {
     const sorted = [...bands].sort((a, b) => a.belowMinor - b.belowMinor);
     return sorted.map((b, i) => (

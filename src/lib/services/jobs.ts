@@ -28,53 +28,53 @@ export async function runScheduledJobs(now = new Date()): Promise<JobReport> {
   const report: JobReport = { autoCancelled: [], unpaidCancelled: [], cartsPurged: 0, sessionsPurged: 0, rate: "unchanged" };
   const t = nowIso(now);
 
-  const overdue = db()
+  const overdue = await db()
     .prepare("SELECT id, order_number FROM orders WHERE status = 'AWAITING_CONFIRMATION' AND confirmation_deadline <= ?")
     .all(t) as { id: number; order_number: string }[];
   for (const o of overdue) {
     try {
-      const ord = getOrderById(o.id)!;
-      cancelOrder(o.id, SYSTEM, ord.contact_attempts > 0 ? `Automatically cancelled: not confirmed within the time limit after ${ord.contact_attempts} contact attempt(s)` : "Automatically cancelled: not confirmed within the time limit");
-      staffAlert("AUTO_CANCELLED", `Order ${o.order_number} was cancelled automatically (not confirmed in time). Stock released.`, { orderId: o.id });
+      const ord = (await getOrderById(o.id))!;
+      await cancelOrder(o.id, SYSTEM, ord.contact_attempts > 0 ? `Automatically cancelled: not confirmed within the time limit after ${ord.contact_attempts} contact attempt(s)` : "Automatically cancelled: not confirmed within the time limit");
+      await staffAlert("AUTO_CANCELLED", `Order ${o.order_number} was cancelled automatically (not confirmed in time). Stock released.`, { orderId: o.id });
       report.autoCancelled.push(o.order_number);
     } catch (e) {
-      logError(e, "job:auto-cancel", { context: { order: o.order_number } });
+      await logError(e, "job:auto-cancel", { context: { order: o.order_number } });
     }
   }
 
-  const unpaid = db()
+  const unpaid = await db()
     .prepare(
       "SELECT id, order_number FROM orders WHERE payment_method = 'BANK_TRANSFER' AND payment_status = 'PENDING' AND payment_deadline <= ? AND status IN ('AWAITING_CONFIRMATION','CONFIRMED')",
     )
     .all(t) as { id: number; order_number: string }[];
   for (const o of unpaid) {
     try {
-      cancelOrder(o.id, SYSTEM, "Automatically cancelled: bank transfer not received within 48 hours");
-      staffAlert("AUTO_CANCELLED", `Order ${o.order_number} was cancelled automatically (bank transfer not received).`, { orderId: o.id });
+      await cancelOrder(o.id, SYSTEM, "Automatically cancelled: bank transfer not received within 48 hours");
+      await staffAlert("AUTO_CANCELLED", `Order ${o.order_number} was cancelled automatically (bank transfer not received).`, { orderId: o.id });
       report.unpaidCancelled.push(o.order_number);
     } catch (e) {
-      logError(e, "job:unpaid-cancel", { context: { order: o.order_number } });
+      await logError(e, "job:unpaid-cancel", { context: { order: o.order_number } });
     }
   }
 
-  report.cartsPurged = db().prepare("DELETE FROM carts WHERE expires_at <= ?").run(t).changes;
-  report.sessionsPurged = db().prepare("DELETE FROM sessions WHERE expires_at <= ?").run(t).changes;
-  db().prepare("DELETE FROM checkout_locks WHERE expires_at <= ? AND used_at IS NULL").run(nowIso(new Date(now.getTime() - 86_400_000)));
-  db().prepare("DELETE FROM auth_tokens WHERE expires_at <= ?").run(nowIso(new Date(now.getTime() - 7 * 86_400_000)));
+  report.cartsPurged = (await db().prepare("DELETE FROM carts WHERE expires_at <= ?").run(t)).changes;
+  report.sessionsPurged = (await db().prepare("DELETE FROM sessions WHERE expires_at <= ?").run(t)).changes;
+  await db().prepare("DELETE FROM checkout_locks WHERE expires_at <= ? AND used_at IS NULL").run(nowIso(new Date(now.getTime() - 86_400_000)));
+  await db().prepare("DELETE FROM auth_tokens WHERE expires_at <= ?").run(nowIso(new Date(now.getTime() - 7 * 86_400_000)));
 
   try {
     const rate = await getActiveRate({ now });
     report.rate = rate ? `${rate.kind} ${(rate.rate4 / 10_000).toFixed(4)} (${rate.status})` : "none – UK checkout disabled";
   } catch (e) {
-    logError(e, "job:exchange-rate");
+    await logError(e, "job:exchange-rate");
   }
 
-  db()
+  await db()
     .prepare("INSERT INTO job_runs (name, last_run_at, last_result) VALUES ('scheduled', ?, ?) ON CONFLICT(name) DO UPDATE SET last_run_at = excluded.last_run_at, last_result = excluded.last_result")
     .run(t, JSON.stringify(report));
   return report;
 }
 
-export function lastJobRun() {
-  return db().prepare("SELECT last_run_at, last_result FROM job_runs WHERE name = 'scheduled'").get() as { last_run_at: string; last_result: string } | undefined;
+export async function lastJobRun() {
+  return await db().prepare("SELECT last_run_at, last_result FROM job_runs WHERE name = 'scheduled'").get() as { last_run_at: string; last_result: string } | undefined;
 }

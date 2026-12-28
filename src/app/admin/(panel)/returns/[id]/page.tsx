@@ -14,12 +14,12 @@ export default async function ReturnAdmin({ params, searchParams }: { params: Pr
   const staff = await requireStaff();
   const id = Number((await params).id);
   const sp = await searchParams;
-  const r = db().prepare("SELECT * FROM returns WHERE id = ?").get(id) as ReturnRow | undefined;
+  const r = await db().prepare("SELECT * FROM returns WHERE id = ?").get(id) as ReturnRow | undefined;
   if (!r) notFound();
-  const order = getOrderById(r.order_id)!;
-  const items = returnItems(id);
+  const order = (await getOrderById(r.order_id))!;
+  const items = await returnItems(id);
   const m = (v: number) => formatMoney(v, order.currency);
-  const plan = r.status === "RECEIVED" ? planRefund(id) : null;
+  const plan = r.status === "RECEIVED" ? await planRefund(id) : null;
   const back = `/admin/returns/${id}`;
   return (
     <div className="max-w-4xl">

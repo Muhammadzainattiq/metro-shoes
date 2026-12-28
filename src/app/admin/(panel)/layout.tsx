@@ -8,7 +8,7 @@ export const metadata = { title: { default: "Back Office", template: "%s · Back
 
 export default async function PanelLayout({ children }: { children: React.ReactNode }) {
   const staff = await requireStaff();
-  const unread = unreadAlertCount();
+  const unread = await unreadAlertCount();
   return (
     <div className="adm min-h-screen lg:grid lg:grid-cols-[230px_1fr]">
       <aside className="no-print bg-noir text-ivory/80 lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto">

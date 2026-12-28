@@ -31,7 +31,7 @@ export async function Listing({
   path: string;
 }) {
   const [ctx, customer] = await Promise.all([getShopContext(), getCustomer()]);
-  const wished = new Set(wishlistIds(customer?.id));
+  const wished = new Set(await wishlistIds(customer?.id));
   const sp = searchParams;
   const toMinor = (s: string) => {
     const n = Number.parseFloat(s.replace(/[^0-9.]/g, ""));
@@ -50,7 +50,7 @@ export async function Listing({
     inStock: one(sp.instock) === "1",
     sort,
   };
-  const { products, facets, total } = listProducts(filters, ctx.toDisplay);
+  const { products, facets, total } = await listProducts(filters, ctx.toDisplay);
 
   return (
     <>

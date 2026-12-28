@@ -9,7 +9,7 @@ export const metadata = { title: "Promotions" };
 export default async function PromotionsAdmin({ searchParams }: { searchParams: SP }) {
   await requireStaff(["ADMIN"]);
   const sp = await searchParams;
-  const rows = listPromoAdmin();
+  const rows = await listPromoAdmin();
   const now = new Date().toISOString();
   return (
     <div>

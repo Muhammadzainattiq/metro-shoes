@@ -11,7 +11,7 @@ export default async function ProductsAdmin({ searchParams }: { searchParams: SP
   await requireStaff(["ADMIN"]);
   const sp = await searchParams;
   const q = sp.q?.toLowerCase().trim();
-  const rows = allProductsForAdmin().filter((p) => !q || `${p.name} ${p.code}`.toLowerCase().includes(q));
+  const rows = (await allProductsForAdmin()).filter((p) => !q || `${p.name} ${p.code}`.toLowerCase().includes(q));
   return (
     <div>
       <PageHead title="Products" sub={`${rows.length} products`} actions={<Link href="/admin/products/new" className="adm-btn">New product</Link>} />

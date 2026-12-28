@@ -10,7 +10,7 @@ export default async function OrdersAdmin({ searchParams }: { searchParams: SP }
   await requireStaff();
   const sp = await searchParams;
   const status = sp.status && sp.status in STATUS_LABEL ? sp.status : undefined;
-  const rows = listOrders({ status, q: sp.q?.trim() || undefined, limit: 300 });
+  const rows = await listOrders({ status, q: sp.q?.trim() || undefined, limit: 300 });
   return (
     <div>
       <PageHead title="Orders" sub={`${rows.length} shown`} />

@@ -18,23 +18,23 @@ import { IconHeart } from "@/components/icons";
 type Params = Promise<{ slug: string }>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
-  const p = productBySlug((await params).slug);
+  const p = await productBySlug((await params).slug);
   return p ? { title: p.name, description: p.description } : { title: "Not found" };
 }
 
 export default async function ProductPage({ params }: { params: Params }) {
   const { slug } = await params;
-  const product = productBySlug(slug);
+  const product = await productBySlug(slug);
   if (!product) notFound();
   const [ctx, customer, identity] = await Promise.all([getShopContext(), getCustomer(), readCartIdentity()]);
-  const s = getSettings();
-  const wished = new Set(wishlistIds(customer?.id));
-  const inCart = cartLines(identity).map((l) => l.productId);
-  const recommended = recommendFor(product, [product.id, ...inCart], 4);
-  const related = storefrontProducts()
+  const s = await getSettings();
+  const wished = new Set(await wishlistIds(customer?.id));
+  const inCart = (await cartLines(identity)).map((l) => l.productId);
+  const recommended = await recommendFor(product, [product.id, ...inCart], 4);
+  const related = (await storefrontProducts())
     .filter((p) => p.subcategorySlug === product.subcategorySlug && p.id !== product.id && p.totalAvailable > 0 && !recommended.some((r) => r.id === p.id))
     .slice(0, 4);
-  const guide = sizeGuide().map((r) => ({ uk: formatUk(r.uk_size), eu: r.eu_size }));
+  const guide = (await sizeGuide()).map((r) => ({ uk: formatUk(r.uk_size), eu: r.eu_size }));
   const isSale = product.salePricePkr != null;
 
   return (

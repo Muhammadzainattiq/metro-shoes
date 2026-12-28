@@ -30,7 +30,7 @@ export const getShopContext = cache(async (): Promise<ShopContext> => {
   if (!rate) {
     return { region, currency: "PKR", rate: null, ukUnavailable: true, toDisplay: (p) => p, price: (p) => formatMoney(p, "PKR") };
   }
-  const margin = getSettings().gbpMarginBp;
+  const margin = (await getSettings()).gbpMarginBp;
   const toDisplay = (p: number) => pkrToGbpPrice(p, rate.rate4, margin);
   return { region, currency: "GBP", rate, ukUnavailable: false, toDisplay, price: (p) => formatMoney(toDisplay(p), "GBP") };
 });

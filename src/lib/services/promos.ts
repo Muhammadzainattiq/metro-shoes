@@ -26,23 +26,23 @@ export interface PromoRow {
 
 export type PromoCheck = { ok: true; promo: PromoRow; input: PromoInput } | { ok: false; reason: string };
 
-export function usageCount(promoId: number, customerId?: number) {
+export async function usageCount(promoId: number, customerId?: number) {
   const sql = customerId
     ? "SELECT COUNT(*) n FROM promo_redemptions WHERE promo_id = ? AND customer_id = ? AND voided_at IS NULL"
     : "SELECT COUNT(*) n FROM promo_redemptions WHERE promo_id = ? AND voided_at IS NULL";
-  return (db().prepare(sql).get(...(customerId ? [promoId, customerId] : [promoId])) as { n: number }).n;
+  return (await db().prepare(sql).get(...(customerId ? [promoId, customerId] : [promoId])) as { n: number }).n;
 }
 
-export function checkPromo(rawCode: string, customerId: number | null, now = new Date()): PromoCheck {
+export async function checkPromo(rawCode: string, customerId: number | null, now = new Date()): Promise<PromoCheck> {
   const code = rawCode.trim().toUpperCase();
   if (!code) return { ok: false, reason: "Enter a promo code." };
-  const promo = db().prepare("SELECT * FROM promo_codes WHERE code = ?").get(code) as PromoRow | undefined;
+  const promo = await db().prepare("SELECT * FROM promo_codes WHERE code = ?").get(code) as PromoRow | undefined;
   if (!promo || !promo.is_active) return { ok: false, reason: `We don't recognise the code "${code}". Please check and try again.` };
   const t = nowIso(now);
   if (t < promo.starts_at) return { ok: false, reason: `The code ${code} is not valid yet – it starts on ${new Date(promo.starts_at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}.` };
   if (t > promo.ends_at) return { ok: false, reason: `The code ${code} expired on ${new Date(promo.ends_at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}.` };
-  if (promo.total_usage_limit != null && usageCount(promo.id) >= promo.total_usage_limit) return { ok: false, reason: `The code ${code} has been used the maximum number of times and is no longer available.` };
-  if (customerId && promo.per_customer_limit != null && usageCount(promo.id, customerId) >= promo.per_customer_limit)
+  if (promo.total_usage_limit != null && await usageCount(promo.id) >= promo.total_usage_limit) return { ok: false, reason: `The code ${code} has been used the maximum number of times and is no longer available.` };
+  if (customerId && promo.per_customer_limit != null && await usageCount(promo.id, customerId) >= promo.per_customer_limit)
     return { ok: false, reason: `You have already used the code ${code} the maximum number of times allowed (${promo.per_customer_limit}).` };
   return {
     ok: true,
@@ -51,4 +51,4 @@ export function checkPromo(rawCode: string, customerId: number | null, now = new
   };
 }
 
-export const listPromos = () => db().prepare("SELECT * FROM promo_codes ORDER BY created_at DESC").all() as PromoRow[];
+export const listPromos = async () => await db().prepare("SELECT * FROM promo_codes ORDER BY created_at DESC").all() as PromoRow[];

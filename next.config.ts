@@ -9,9 +9,6 @@ import type { NextConfig } from "next";
  */
 const nextConfig: NextConfig = {
   cacheComponents: false,
-  // better-sqlite3 is a native module and must stay external to the bundle
-  // (it is on Next.js' default list, restated here for clarity).
-  serverExternalPackages: ["better-sqlite3"],
   poweredByHeader: false,
   images: {
     qualities: [70, 80],

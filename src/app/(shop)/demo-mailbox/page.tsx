@@ -16,11 +16,11 @@ function linkify(text: string) {
  * stored and shown here (and written to storage/outbox). Disabled via settings.
  */
 export default async function DemoMailboxPage({ searchParams }: { searchParams: Promise<{ email?: string }> }) {
-  if (!getSettings().demoMailboxEnabled) notFound();
+  if (!(await getSettings()).demoMailboxEnabled) notFound();
   const customer = await getCustomer();
   const filter = (await searchParams).email?.trim().toLowerCase() || customer?.email || "";
   const rows = (filter
-    ? db().prepare("SELECT * FROM notifications WHERE channel = 'EMAIL' AND lower(recipient) = ? ORDER BY id DESC LIMIT 30").all(filter)
+    ? await db().prepare("SELECT * FROM notifications WHERE channel = 'EMAIL' AND lower(recipient) = ? ORDER BY id DESC LIMIT 30").all(filter)
     : []) as { id: number; recipient: string; subject: string; body: string; created_at: string }[];
   return (
     <section className="container-lux max-w-3xl py-16">

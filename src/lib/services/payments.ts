@@ -78,7 +78,7 @@ export function chargeCard(card: CardInput, amount: number, currency: "PKR" | "G
   };
 }
 
-export function recordPayment(p: {
+export async function recordPayment(p: {
   orderId: number;
   kind: "CHARGE" | "REFUND" | "COD_COLLECTION" | "BANK_TRANSFER_RECEIVED" | "STORE_CREDIT";
   method: string;
@@ -91,7 +91,7 @@ export function recordPayment(p: {
   recordedBy?: string | null;
   simulated?: boolean;
 }) {
-  db()
+  await db()
     .prepare(
       `INSERT INTO payments (order_id, kind, method, gateway, gateway_token, card_brand, card_last4, amount, currency, status, is_simulated, reference, recorded_by, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'SUCCEEDED', ?, ?, ?, ?)`,
@@ -114,12 +114,12 @@ export function recordPayment(p: {
 }
 
 /** Simulated refund to the original card (uses the stored token only). */
-export function refundCard(orderId: number, amount: number, currency: "PKR" | "GBP", by: string) {
+export async function refundCard(orderId: number, amount: number, currency: "PKR" | "GBP", by: string) {
   if (amount <= 0) return;
-  const charge = db().prepare("SELECT gateway_token, card_last4, card_brand FROM payments WHERE order_id = ? AND kind = 'CHARGE' ORDER BY id LIMIT 1").get(orderId) as
+  const charge = await db().prepare("SELECT gateway_token, card_last4, card_brand FROM payments WHERE order_id = ? AND kind = 'CHARGE' ORDER BY id LIMIT 1").get(orderId) as
     | { gateway_token: string; card_last4: string; card_brand: string }
     | undefined;
-  recordPayment({
+  await recordPayment({
     orderId,
     kind: "REFUND",
     method: "CARD",

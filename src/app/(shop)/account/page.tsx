@@ -13,10 +13,10 @@ const TIER = { BRONZE: "Bronze", SILVER: "Silver", GOLD: "Gold" } as const;
 export default async function AccountPage({ searchParams }: { searchParams: Promise<{ welcome?: string }> }) {
   const c = await requireCustomer();
   const sp = await searchParams;
-  const loyalty = customerLoyalty(c.id);
-  const credit = storeCreditBalance(c.id);
-  const recent = listOrders({ customerId: c.id, limit: 3 });
-  const full = (await import("@/lib/db")).db().prepare("SELECT mobile, region FROM customers WHERE id = ?").get(c.id) as { mobile: string; region: string };
+  const loyalty = await customerLoyalty(c.id);
+  const credit = await storeCreditBalance(c.id);
+  const recent = await listOrders({ customerId: c.id, limit: 3 });
+  const full = await (await import("@/lib/db")).db().prepare("SELECT mobile, region FROM customers WHERE id = ?").get(c.id) as { mobile: string; region: string };
 
   return (
     <div className="space-y-14">

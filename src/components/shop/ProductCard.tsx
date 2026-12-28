@@ -18,17 +18,17 @@ export function Price({ product, ctx, className = "" }: { product: Pick<ProductV
   return <span className={className}>{ctx.price(product.pricePkr)}</span>;
 }
 
-export function stockTag(p: ProductView): string | null {
+export async function stockTag(p: ProductView): Promise<string | null> {
   if (p.totalAvailable === 0) return "Out of stock";
-  const low = getSettings().lowStockThreshold;
+  const low = (await getSettings()).lowStockThreshold;
   if (p.variants.length === 1 && p.totalAvailable <= low) return `Only ${p.totalAvailable} left`;
   return null;
 }
 
-export function ProductCard({ product, ctx, wished = false, priority = false, back = "/" }: { product: ProductView; ctx: ShopContext; wished?: boolean; priority?: boolean; back?: string }) {
+export async function ProductCard({ product, ctx, wished = false, priority = false, back = "/" }: { product: ProductView; ctx: ShopContext; wished?: boolean; priority?: boolean; back?: string }) {
   const [first, second] = product.images;
   const colours = [...new Map(product.variants.map((v) => [v.colour, v.colourHex])).entries()];
-  const tag = stockTag(product);
+  const tag = await stockTag(product);
   const off = product.salePricePkr != null ? Math.round((1 - product.salePricePkr / product.pricePkr) * 100) : 0;
   return (
     <article className="group relative">

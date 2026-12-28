@@ -160,9 +160,9 @@ export const SETTING_DESCRIPTIONS: Partial<Record<keyof BusinessSettings, string
 
 let cache: { at: number; value: BusinessSettings } | null = null;
 
-export function getSettings(): BusinessSettings {
+export async function getSettings(): Promise<BusinessSettings> {
   if (cache && Date.now() - cache.at < 2_000) return cache.value;
-  const rows = db().prepare("SELECT key, value FROM settings").all() as { key: string; value: string }[];
+  const rows = await db().prepare("SELECT key, value FROM settings").all() as { key: string; value: string }[];
   const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS };
   for (const r of rows) {
     if (r.key in DEFAULT_SETTINGS) {
@@ -178,8 +178,8 @@ export function getSettings(): BusinessSettings {
   return value;
 }
 
-export function updateSetting<K extends keyof BusinessSettings>(key: K, value: BusinessSettings[K], actor: string) {
-  db()
+export async function updateSetting<K extends keyof BusinessSettings>(key: K, value: BusinessSettings[K], actor: string) {
+  await db()
     .prepare(
       `INSERT INTO settings (key, value, description, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
@@ -188,12 +188,12 @@ export function updateSetting<K extends keyof BusinessSettings>(key: K, value: B
   cache = null;
 }
 
-export function seedDefaultSettings() {
+export async function seedDefaultSettings() {
   const insert = db().prepare(
-    "INSERT OR IGNORE INTO settings (key, value, description, updated_at, updated_by) VALUES (?, ?, ?, ?, 'seed')",
+    "INSERT INTO settings (key, value, description, updated_at, updated_by) VALUES (?, ?, ?, ?, 'seed') ON CONFLICT(key) DO NOTHING",
   );
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
-    insert.run(k, JSON.stringify(v), SETTING_DESCRIPTIONS[k as keyof BusinessSettings] ?? null, nowIso());
+    await insert.run(k, JSON.stringify(v), SETTING_DESCRIPTIONS[k as keyof BusinessSettings] ?? null, nowIso());
   }
   cache = null;
 }

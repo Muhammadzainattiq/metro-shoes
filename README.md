@@ -1,6 +1,6 @@
 # Metro Shoes
 
-Next.js e-commerce store with an admin back office, using a local SQLite database.
+Next.js e-commerce store with an admin back office, using a Supabase Postgres database.
 
 ## Run it on a new computer
 
@@ -8,14 +8,19 @@ Next.js e-commerce store with an admin back office, using a local SQLite databas
 git clone https://github.com/Muhammadzainattiq/metro-shoes.git
 cd metro-shoes
 npm install
-npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Create a file called `.env.local` containing the database connection string (Supabase dashboard > Connect > Session pooler, with your database password filled in):
 
-The database (`storage/metro-shoes.db`) is **not** stored on GitHub because it holds customer data. `npm run dev` and `npm start` create it and load the full product catalogue automatically if it is empty. Existing data is never overwritten.
+```
+DATABASE_URL=postgresql://postgres.<project-ref>:<password>@<pooler-host>:5432/postgres
+```
 
-Each computer has its own database: accounts, orders and admin edits made on one do not appear on another. To share a catalogue change through GitHub, make it in `scripts/seed.ts` or `scripts/catalogue.ts`.
+Then run `npm run dev` and open [http://localhost:3000](http://localhost:3000).
+
+`.env.local` is never committed. Every computer using the same `DATABASE_URL` shares the same accounts, orders and stock.
+
+The tables are defined in `supabase/migrations`. Row Level Security is on with no public policies, so only the server can read them.
 
 ## Updating an existing copy
 
@@ -29,8 +34,9 @@ npm run dev
 
 | Command | What it does |
 | --- | --- |
-| `npm run db:setup` | Seed an empty database and add any missing catalogue products (runs automatically) |
-| `npm run db:reset` | **Deletes** the local database and seeds it again from scratch |
+| `npm run db:seed` | Fill an empty database with the demo catalogue, accounts and orders |
+| `npm run db:add-products` | Add any missing catalogue products |
+| `npm run db:reset -- --yes-erase-everything` | **Erases** the shared database and seeds it again from scratch |
 | `npm test` | Run the tests |
 | `npm run typecheck` | Check types |
 | `npm run build` | Production build |

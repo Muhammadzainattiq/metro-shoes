@@ -11,10 +11,10 @@ export const metadata = { title: "Thank you" };
 export default async function SuccessPage({ params }: { params: Promise<{ number: string }> }) {
   const { number } = await params;
   const customer = await requireCustomer(`/checkout/success/${number}`);
-  const order = getOrderByNumber(number);
+  const order = await getOrderByNumber(number);
   if (!order || order.customer_id !== customer.id) notFound();
-  const items = orderItems(order.id);
-  const s = getSettings();
+  const items = await orderItems(order.id);
+  const s = await getSettings();
   const m = (v: number) => formatMoney(v, order.currency);
   return (
     <section className="container-lux max-w-3xl py-20 text-center">

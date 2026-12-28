@@ -20,8 +20,8 @@ export async function profileAction(_prev: FormState, formData: FormData): Promi
   if (fullName.length < 2) fields.fullName = "Enter your full name.";
   if (!validMobile(mobile, region)) fields.mobile = mobileMessage(region);
   if (Object.keys(fields).length) return { ok: false, fields };
-  return guard("account.profile", () => {
-    updateProfile(c.id, fullName, mobile, region);
+  return guard("account.profile", async () => {
+    await updateProfile(c.id, fullName, mobile, region);
     refresh();
     return { ok: true, message: "Your details have been saved." };
   }, { userType: "customer", userId: c.id });
@@ -56,8 +56,8 @@ export async function addressAction(_prev: FormState, formData: FormData): Promi
   if (!parsed.success) return { ok: false, error: "Please check the highlighted fields.", fields: fieldErrors(parsed.error), values: raw };
   const id = formInt(formData, "addressId");
   const next = formString(formData, "next");
-  const result = await guard("account.address", () => {
-    saveAddress(c.id, parsed.data, Number.isFinite(id) ? id : undefined, formData.get("makeDefault") === "on");
+  const result = await guard("account.address", async () => {
+    await saveAddress(c.id, parsed.data, Number.isFinite(id) ? id : undefined, formData.get("makeDefault") === "on");
     return { ok: true };
   }, { userType: "customer", userId: c.id });
   if (!result.ok) return { ...result, values: raw };
@@ -66,26 +66,26 @@ export async function addressAction(_prev: FormState, formData: FormData): Promi
 
 export async function deleteAddressAction(formData: FormData) {
   const c = await requireCustomer("/account/addresses");
-  await guard("account.deleteAddress", () => { deleteAddress(c.id, formInt(formData, "addressId")); return { ok: true }; });
+  await guard("account.deleteAddress", async () => { await deleteAddress(c.id, formInt(formData, "addressId")); return { ok: true }; });
   refresh();
 }
 
 export async function defaultAddressAction(formData: FormData) {
   const c = await requireCustomer("/account/addresses");
   const { listAddresses } = await import("@/lib/services/accounts");
-  const a = listAddresses(c.id).find((x) => x.id === formInt(formData, "addressId"));
+  const a = (await listAddresses(c.id)).find((x) => x.id === formInt(formData, "addressId"));
   if (a) {
-    saveAddress(c.id, { label: a.label, recipientName: a.recipient_name, mobile: a.mobile, line1: a.line1, line2: a.line2 ?? "", city: a.city, province: a.province ?? "", postcode: a.postcode ?? "", country: a.country }, a.id, true);
+    await saveAddress(c.id, { label: a.label, recipientName: a.recipient_name, mobile: a.mobile, line1: a.line1, line2: a.line2 ?? "", city: a.city, province: a.province ?? "", postcode: a.postcode ?? "", country: a.country }, a.id, true);
   }
   refresh();
 }
 
 export async function cancelOrderAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const c = await requireCustomer("/account/orders");
-  return guard("account.cancelOrder", () => {
-    const order = getOrderByNumber(formString(formData, "orderNumber"));
+  return guard("account.cancelOrder", async () => {
+    const order = await getOrderByNumber(formString(formData, "orderNumber"));
     if (!order || order.customer_id !== c.id) throw new BusinessError("Order not found.");
-    cancelOrder(order.id, customerActor(c), formString(formData, "reason") || "Cancelled by customer");
+    await cancelOrder(order.id, customerActor(c), formString(formData, "reason") || "Cancelled by customer");
     refresh();
     return { ok: true, message: "Your order has been cancelled. Any payment taken will be refunded to the original payment method." };
   }, { userType: "customer", userId: c.id });
@@ -93,12 +93,12 @@ export async function cancelOrderAction(_prev: FormState, formData: FormData): P
 
 export async function returnAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const c = await requireCustomer("/account/orders");
-  return guard("account.requestReturn", () => {
-    const order = getOrderByNumber(formString(formData, "orderNumber"));
+  return guard("account.requestReturn", async () => {
+    const order = await getOrderByNumber(formString(formData, "orderNumber"));
     if (!order || order.customer_id !== c.id) throw new BusinessError("Order not found.");
-    const items = orderItems(order.id).map((i) => ({ orderItemId: i.id, quantity: formInt(formData, `qty-${i.id}`) || 0 }));
+    const items = (await orderItems(order.id)).map((i) => ({ orderItemId: i.id, quantity: formInt(formData, `qty-${i.id}`) || 0 }));
     const pref = formString(formData, "salePreference");
-    requestReturn({
+    await requestReturn({
       orderId: order.id,
       customerId: c.id,
       actor: customerActor(c),

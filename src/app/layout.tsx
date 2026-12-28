@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 
-// Every page reads live stock, prices and sessions from SQLite.
+// Every page reads live stock, prices and sessions from the database.
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {

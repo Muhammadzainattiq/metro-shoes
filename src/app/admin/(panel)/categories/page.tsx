@@ -8,7 +8,7 @@ export const metadata = { title: "Categories" };
 export default async function CategoriesAdmin({ searchParams }: { searchParams: SP }) {
   await requireStaff(["ADMIN"]);
   const sp = await searchParams;
-  const tree = categoryTree(true);
+  const tree = await categoryTree(true);
   const Row = ({ c, parentId }: { c: { id: number; name: string; description: string | null; is_active: number; sort_order: number }; parentId: number | null }) => (
     <form action={saveCategoryAction} className="flex flex-wrap items-center gap-2 border-b border-[#efeae2] py-2">
       <Back to="/admin/categories" /><input type="hidden" name="categoryId" value={c.id} />{parentId && <input type="hidden" name="parentId" value={parentId} />}

@@ -116,7 +116,7 @@ const slugify = (s: string) => s.toLowerCase().replace(/&/g, "and").replace(/[^a
  * Insert products with their images, variants and opening stock. Records every
  * new variant's id in `variantBySku`. Call inside a transaction.
  */
-export function insertProducts(products: CatalogueProduct[], catIds: Record<string, number>, rand: () => number, variantBySku: Record<string, number> = {}) {
+export async function insertProducts(products: CatalogueProduct[], catIds: Record<string, number>, rand: () => number, variantBySku: Record<string, number> = {}) {
   const insertProduct = db().prepare(
     `INSERT INTO products (code, slug, name, category_id, subcategory_id, description, details, colour_family, price_pkr_minor, sale_price_pkr_minor,
                            status, size_type, is_new_arrival, is_featured, collection, is_pierced_jewellery, created_at, updated_at)
@@ -133,10 +133,10 @@ export function insertProducts(products: CatalogueProduct[], catIds: Record<stri
     const created = new Date(Date.now() - p.daysAgo * 86_400_000).toISOString();
     const sizeType = top === "shoes" ? "SHOE" : p.sub === "accessories/belts" ? "BELT" : "NONE";
     const id = Number(
-      insertProduct.run(p.code, slugify(p.name), p.name, catIds[top], catIds[p.sub], p.desc, p.details.join("\n"), p.family, p.price * 100, p.sale ? p.sale * 100 : null,
-        sizeType, p.isNew ? 1 : 0, p.featured ? 1 : 0, p.collection ?? null, p.pierced ? 1 : 0, created, created).lastInsertRowid,
+      (await insertProduct.run(p.code, slugify(p.name), p.name, catIds[top], catIds[p.sub], p.desc, p.details.join("\n"), p.family, p.price * 100, p.sale ? p.sale * 100 : null,
+        sizeType, p.isNew ? 1 : 0, p.featured ? 1 : 0, p.collection ?? null, p.pierced ? 1 : 0, created, created)).lastInsertRowid,
     );
-    p.images.forEach((img, i) => insertImage.run(id, `/images/catalogue/${img}.jpg`, `${p.name} – ${p.colours[0][0]}`, i));
+    for (const [i, img] of p.images.entries()) await insertImage.run(id, `/images/catalogue/${img}.jpg`, `${p.name} – ${p.colours[0][0]}`, i);
     for (const [colour, hex, cc] of p.colours) {
       const sizes: (string | null)[] =
         sizeType === "SHOE"
@@ -150,15 +150,15 @@ export function insertProducts(products: CatalogueProduct[], catIds: Record<stri
           const sizeLabel = sizeType === "SHOE" ? `UK ${size}` : size;
           const matCode = material ? `-${material.replace(/[^A-Z]/g, "").slice(0, 3) || "MAT"}` : "";
           const sku = `${p.code}-${cc}${matCode}${size ? `-${String(size).replace(".", "H")}` : ""}`;
-          const vid = Number(insertVariant.run(id, sku, colour, hex, sizeLabel, uk, material).lastInsertRowid);
+          const vid = Number((await insertVariant.run(id, sku, colour, hex, sizeLabel, uk, material)).lastInsertRowid);
           variantBySku[sku] = vid;
           // Stock profile: popular middle sizes deeper; a few sold out or low to demonstrate A12 messages.
           let qty = Math.floor(rand() * 12) + 3;
           if (uk && (uk <= 3.5 || uk >= 7.5)) qty = Math.floor(rand() * 5);
           if (rand() < 0.08) qty = 0;
           if (rand() < 0.1) qty = 1 + Math.floor(rand() * 4);
-          insertInventory.run(vid, nowIso());
-          if (qty > 0) applyMovement({ variantId: vid, type: "INITIAL_STOCK", onHandChange: qty, reservedChange: 0, reason: "Opening stock count", actor: seedActor });
+          await insertInventory.run(vid, nowIso());
+          if (qty > 0) await applyMovement({ variantId: vid, type: "INITIAL_STOCK", onHandChange: qty, reservedChange: 0, reason: "Opening stock count", actor: seedActor });
         }
       }
     }
