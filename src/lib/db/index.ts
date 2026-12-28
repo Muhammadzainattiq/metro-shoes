@@ -44,6 +44,8 @@ function pool(): postgres.Sql {
     globalForDb.__metroSql = postgres(url, {
       max: 5,
       idle_timeout: 30,
+      // Supabase's transaction pooler (port 6543, used on Vercel) hangs when queries are pipelined on one connection.
+      ...(url.includes(":6543") ? { max_pipeline: 1 } : {}),
       connect_timeout: 15,
       ssl: /@(localhost|127\.0\.0\.1)[:/]/.test(url) ? false : "require",
       // COUNT and SUM return bigint/numeric; every value here fits safely in a JS number.
